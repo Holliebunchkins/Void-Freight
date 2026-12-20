@@ -1562,10 +1562,10 @@ class Camera {
     const focus = st.name === 'walk' && game.crew.host ? game.crew.host : ship;
     let tz, tr = st.name === 'walk' && game.crew.host ? -(focus.angle + game.crew.face + Math.PI / 2) : -focus.angle, off = 0, walker = st.name === 'walk' && game.crew.host ? focus.gridToWorld(game.crew.x, game.crew.y) : null, cx = walker ? walker.x : focus.pos.x, cy = walker ? walker.y : focus.pos.y;   // walking: centre on the character
     if (st.name === 'build') {
-      const b = game.build.bounds(), cg = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, cw = ship.gridToWorld(cg.x, cg.y);
+      const b = game.build.bounds(), cg = { x: (b.x0 + b.x1) / 2 + game.buildPan.x, y: (b.y0 + b.y1) / 2 + game.buildPan.y }, cw = ship.gridToWorld(cg.x, cg.y);
       this.buildCenter = cg; cx = cw.x; cy = cw.y;
       const visH = H * (1 - game.hud.panelFrac());
-      tz = Math.min(W / ((b.x1 - b.x0 + 4) * CELL), visH / ((b.y1 - b.y0 + 4) * CELL)) * 0.95;
+      tz = Math.min(W / ((b.x1 - b.x0 + 4) * CELL), visH / ((b.y1 - b.y0 + 4) * CELL)) * 0.95 * game.buildZoom;
       off = -(H - visH) / 2; this.rot = -ship.angle;
     } else {
       const near = world.nearestSurface(focus.pos, focus), ref = near.body && near.d < 50 ? near.body : world.dominant(focus.pos), sp = Math.hypot(focus.vel.x - ref.vel.x, focus.vel.y - ref.vel.y);   // zoom by speed relative to what's nearby
@@ -1580,8 +1580,8 @@ class Camera {
       if (game.mapLevel) this.rot += wrapAngle(tr - this.rot) * (1 - Math.exp(-dt * 8));   // maps ease to north-up
       else this.rot = tr;   // locked to the direction the character faces
     }
-    const k = 1 - Math.exp(-dt * 5);
-    this.zoom = Math.exp(lerp(Math.log(this.zoom), Math.log(tz), k));
+    const k = 1 - Math.exp(-dt * 5), kz = st.name === 'build' && game.buildTouched ? 1 : k;   // build: once you pinch, zoom tracks your fingers exactly
+    this.zoom = Math.exp(lerp(Math.log(this.zoom), Math.log(tz), kz));
     this.x = cx; this.y = cy;
     this.offY = lerp(this.offY, off, k);
     this.shake = Math.max(0, this.shake - dt * 30);
@@ -1894,7 +1894,7 @@ class DockState extends State {
 }
 class BuildState extends State {
   constructor(g) { super(g, 'build'); this.interior = true; this.prev = 'pilot'; }
-  enter(prev) { this.prev = prev === 'walk' ? 'walk' : 'pilot'; this.game.ship.laserOn = false; this.game.mapLevel = 0; this.game.hud.showBuild(true); }
+  enter(prev) { const g = this.game; this.prev = prev === 'walk' ? 'walk' : 'pilot'; g.ship.laserOn = false; g.mapLevel = 0; g.buildZoom = 1; g.buildPan = { x: 0, y: 0 }; g.buildTouched = false; g.hud.showBuild(true); }
   exit() { this.game.hud.showBuild(false); this.game.save(); }
   update(dt) { const g = this.game; if (g.input.hit('build')) { g.sm.go(this.prev); return; } g.fly(null, dt); g.hud.refreshBuild(); }
 }
@@ -1986,20 +1986,35 @@ class HUD {
   }
   /** Wheel + pinch zoom, drag to pan (galaxy), tap (build / galaxy). */
   setupPointer() {
-    const g = this.game, cv = g.renderer.cv, pts = new Map(); let pinch = 0, dragged = false;
-    const zoomBy = f => { if (g.sm.cur.name === 'galaxy') g.galaxyView.zoom = clamp(g.galaxyView.zoom * f, 0.2, 400); else g.userZoom = clamp(g.userZoom * f, 1e-9, 20); };
-    cv.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
-    cv.addEventListener('pointerdown', e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
+    const g = this.game, cv = g.renderer.cv, pts = new Map(); let pinch = 0, dragged = false, mid = null;
+    const building = () => g.sm.cur.name === 'build';
+    // build view: shift the centre by a screen-space drag (client px)
+    const buildPan = (dx, dy) => { const z = g.camera.zoom * CELL, k = cv.width / innerWidth; g.buildPan.x -= dx * k / z; g.buildPan.y -= dy * k / z; g.buildTouched = true; };
+    // build view: zoom keeping the grid point under (cx, cy) fixed
+    const buildZoomAt = (f, cx, cy) => {
+      const nz = clamp(g.buildZoom * f, 0.25, 8), r = nz / g.buildZoom; if (r === 1) return;
+      const W = cv.width, H = g.renderer.cv.height, b = g.renderer.toBuf(cx, cy), z = g.camera.zoom * CELL, ox = b.x - W / 2, oy = b.y - H / 2 - g.camera.offY;
+      g.buildPan.x += ox / z * (1 - 1 / r); g.buildPan.y += oy / z * (1 - 1 / r);
+      g.camera.zoom *= r; g.buildZoom = nz; g.buildTouched = true;
+    };
+    const zoomBy = (f, cx = innerWidth / 2, cy = innerHeight / 2) => { if (g.sm.cur.name === 'galaxy') g.galaxyView.zoom = clamp(g.galaxyView.zoom * f, 0.2, 400); else if (building()) buildZoomAt(f, cx, cy); else g.userZoom = clamp(g.userZoom * f, 1e-9, 20); };
+    cv.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
+    cv.addEventListener('pointerdown', e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse' }); dragged = false; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; } });
     cv.addEventListener('pointermove', e => {
       const p = pts.get(e.pointerId); if (!p) return;
-      if (pts.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) zoomBy(d / pinch); pinch = d; dragged = true; return; }
+      if (pts.size === 2) {
+        p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        if (building() && mid) buildPan(m.x - mid.x, m.y - mid.y);   // two fingers drag = pan
+        if (pinch) zoomBy(d / pinch, m.x, m.y); pinch = d; mid = m; dragged = true; return;
+      }
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       if (Math.hypot(dx, dy) > 3) dragged = true;
+      if (building() && dragged && p.mouse) buildPan(dx, dy);   // mouse: drag to pan
       if (g.sm.cur.name === 'galaxy' && dragged) { const k = g.renderer.cv.width / innerWidth / g.galaxyView.zoom; g.galaxyView.cx -= dx * k; g.galaxyView.cy -= dy * k; }
       p.x = e.clientX; p.y = e.clientY;
     });
     const up = e => {
-      const had = pts.has(e.pointerId); pts.delete(e.pointerId); if (pts.size < 2) pinch = 0;
+      const had = pts.has(e.pointerId); pts.delete(e.pointerId); if (pts.size < 2) { pinch = 0; mid = null; }
       if (!had || dragged || e.type !== 'pointerup') return;
       const b = g.renderer.toBuf(e.clientX, e.clientY);
       if (g.sm.cur.name === 'build') g.build.tap(b.x, b.y);
@@ -2031,7 +2046,7 @@ class HUD {
     document.querySelectorAll('[data-mod]').forEach(b => { b.classList.toggle('hot', b.dataset.mod === g.build.sel); b.disabled = Module.resolve(MODS[b.dataset.mod]).cost > g.credits; });
     $('#bstats').innerHTML = `$<b>${g.credits | 0}</b> · mass <b>${s.mass.toFixed(1)} t</b> · accel <b>${(accel * 1000).toFixed(1)} m/s²</b> · lift here <b style="color:${twr < 1.05 ? 'var(--red)' : 'var(--gold)'}">${isFinite(twr) ? twr.toFixed(2) + '×g' : '∞'}</b> · Δv <b>${dv.toFixed(2)} km/s</b> · cruise <b>${sp.cruiseAxis.thrust} kN</b> · jump <b>${sp.jumpRating ? s.jumpRange.toFixed(1) + ' ly' : '—'}</b> · cargo <b>${sp.oreCap}</b>`;
   }
-  showBuild(on) { $('#build').hidden = !on; if (on) { this.setTool('place'); this.bt = 0; this.refreshBuild(); this.buildInfo('The ship keeps flying while you build. Tap a glowing cell to place, tap a part to rotate it.'); } }
+  showBuild(on) { $('#build').hidden = !on; if (on) { this.setTool('place'); this.bt = 0; this.refreshBuild(); this.buildInfo('The ship keeps flying while you build. Tap a glowing cell to place, tap a part to rotate it. Pinch to zoom, two fingers to pan.'); } }
   showGalaxy(on) { $('#gal').hidden = !on; if (on) this.refreshGalaxy(); }
   refreshGalaxy() {
     const g = this.game, cur = g.world.system.rec, s = g.galaxyView.sel, ship = g.ship;
@@ -2099,7 +2114,7 @@ class Game {
     this.events = new Events(); this.input = new Input(); this.renderer = new Renderer(); this.camera = new Camera();
     this.crew = new Crew(); this.autopilot = new Autopilot(); this.build = new Builder(this); this.galaxyView = new GalaxyView(this);
     this.sm = new StateMachine().add(new PilotState(this)).add(new WalkState(this)).add(new DockState(this)).add(new BuildState(this)).add(new GalaxyState(this));
-    this.debug = false; this.mapLevel = 0; this.userZoom = 1; this.touch = false; this.warpIndex = 0;
+    this.debug = false; this.mapLevel = 0; this.userZoom = 1; this.buildZoom = 1; this.buildPan = { x: 0, y: 0 }; this.buildTouched = false; this.touch = false; this.warpIndex = 0;
     this.time = 0; this.acc = 0; this.last = 0; this.fps = 60; this.lastSteps = 0; this.lastDt = CFG.DT; this.started = false;
     this.wireEvents();
     this.newGame('attract', null);
