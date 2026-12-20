@@ -1560,7 +1560,7 @@ class Camera {
   update(game, dt, W, H) {
     const st = game.sm.cur, base = Math.min(W, H) / 260, world = game.world, ship = game.ship;
     const focus = st.name === 'walk' && game.crew.host ? game.crew.host : ship;
-    let tz, tr = st.name === 'walk' && game.crew.host ? -(focus.angle + game.crew.face + Math.PI / 2) : -focus.angle, off = 0, cx = focus.pos.x, cy = focus.pos.y;
+    let tz, tr = st.name === 'walk' && game.crew.host ? -(focus.angle + game.crew.face + Math.PI / 2) : -focus.angle, off = 0, walker = st.name === 'walk' && game.crew.host ? focus.gridToWorld(game.crew.x, game.crew.y) : null, cx = walker ? walker.x : focus.pos.x, cy = walker ? walker.y : focus.pos.y;   // walking: centre on the character
     if (st.name === 'build') {
       const b = game.build.bounds(), cg = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, cw = ship.gridToWorld(cg.x, cg.y);
       this.buildCenter = cg; cx = cw.x; cy = cw.y;
