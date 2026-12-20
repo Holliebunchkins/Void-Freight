@@ -1560,7 +1560,7 @@ class Camera {
   update(game, dt, W, H) {
     const st = game.sm.cur, base = Math.min(W, H) / 260, world = game.world, ship = game.ship;
     const focus = st.name === 'walk' && game.crew.host ? game.crew.host : ship;
-    let tz, tr = 0, off = 0, cx = focus.pos.x, cy = focus.pos.y;
+    let tz, tr = st.name === 'walk' && game.crew.host ? -(focus.angle + game.crew.face + Math.PI / 2) : -focus.angle, off = 0, cx = focus.pos.x, cy = focus.pos.y;
     if (st.name === 'build') {
       const b = game.build.bounds(), cg = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, cw = ship.gridToWorld(cg.x, cg.y);
       this.buildCenter = cg; cx = cw.x; cy = cw.y;
@@ -1577,7 +1577,8 @@ class Camera {
         ext = Math.max(ext, V.dist(focus.pos, d.pos) * 1.1); tz = Math.min(W, H) / 2 / ext * game.userZoom; tr = 0;
       }
       if (game.mapLevel === 2) { cx = world.system.star.pos.x; cy = world.system.star.pos.y; tz = Math.min(W, H) / 2 / (world.system.extent * 1.08) * game.userZoom; tr = 0; }
-      this.rot += wrapAngle(tr - this.rot) * (1 - Math.exp(-dt * 8));
+      if (game.mapLevel) this.rot += wrapAngle(tr - this.rot) * (1 - Math.exp(-dt * 8));   // maps ease to north-up
+      else this.rot = tr;   // locked to the direction the character faces
     }
     const k = 1 - Math.exp(-dt * 5);
     this.zoom = Math.exp(lerp(Math.log(this.zoom), Math.log(tz), k));
@@ -1866,11 +1867,14 @@ class PilotState extends State {
 }
 class WalkState extends State {
   constructor(g) { super(g, 'walk'); this.interior = true; this.flight = true; }
-  enter(prev) { const g = this.game; if (prev === 'pilot') { const c = g.ship.cockpit; if (c) g.crew.placeAt(c); } }
+  enter(prev) { const g = this.game; if (prev === 'pilot') { const c = g.ship.cockpit; if (c) g.crew.placeAt(c); g.crew.face = -Math.PI / 2; } }
   update(dt) {
     const g = this.game, crew = g.crew;
-    const mv = g.input.move(), h = crew.host, sm = h ? V.rot(mv.x, mv.y, -(h.angle + g.camera.rot)) : mv;
-    crew.update(dt / g.world.warp, sm);
+    const rdt = dt / g.world.warp, mv = g.input.move();
+    crew.face = wrapAngle(crew.face + mv.x * 3 * rdt);   // turn
+    const face = crew.face, fwd = -mv.y;
+    crew.update(rdt, { x: Math.cos(face) * fwd, y: Math.sin(face) * fwd });
+    crew.face = face;   // walking backwards doesn't spin the character round
     const m = crew.cell();
     if (g.input.hit('use') && m && m.has('station') && crew.host === g.ship) { g.sm.go('pilot'); return; }
     g.fly(null, dt);
@@ -1880,7 +1884,7 @@ class WalkState extends State {
     if (g.crew.host !== g.ship) return 'Stranded on a cut-off section — TOW brings you home';
     if (m && m.has('station')) return (g.touch ? 'USE: take the helm' : 'F: take the helm') + ap;
     if (m && m.stats.oreCap) { const o = m.ore; return `Cargo bay: ${o.iron | 0} iron · ${o.ice | 0} ice · ${o.plat | 0} plat / ${m.stats.oreCap}`; }
-    return (g.touch ? 'Stick: walk' : 'WASD: walk') + ap;
+    return (g.touch ? 'Stick: walk · turn' : 'W/S: walk · A/D: turn') + ap;
   }
 }
 class DockState extends State {
