@@ -1,0 +1,2357 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Void Freight</title>
+<meta name="claude:search" content="A top-down 2D space trading and mining game set in a procedurally generated 8,000-star galaxy split into quadrants. Fly a modular ship through real-scale star systems with Newtonian physics, exact planetary orbits, time warp, cruise and jump drives; mine asteroids, moons and planets; walk inside the ship; and sell ore to grow colonies. Positions are encoded as tokens triangulated from the three nearest stars. Chunky pixel ships over smooth vector planets in a late-90s top-down style.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f4f1e6;--gold:#ffcc1a;--red:#ff4a3a;--cyan:#5fd0ff;--green:#7dff5a;--violet:#c89bff;--panel:rgba(8,9,16,.84)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:#04050b;color:var(--ink);overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;font:20px/1.15 VT323,ui-monospace,monospace}
+canvas.layer,svg.layer{position:fixed;inset:0;width:100%;height:100%;display:block}
+canvas.layer{image-rendering:pixelated;image-rendering:crisp-edges}
+svg.layer{pointer-events:none;overflow:hidden}
+.hudbox{position:fixed;background:var(--panel);border:2px solid #000;box-shadow:0 0 0 2px #2a2d3a;padding:6px 8px;pointer-events:none;text-shadow:2px 2px 0 #000}
+#tl{top:calc(8px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));width:178px}
+#tr{top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));width:230px;text-align:right}
+.money{font:16px 'Press Start 2P',monospace;color:var(--gold);margin-bottom:6px;letter-spacing:1px}
+.row{display:flex;align-items:center;gap:6px;justify-content:space-between}
+.row span,#tr span{color:#9aa3b8}
+.bar{flex:1;height:10px;background:#1b1d27;border:1px solid #000;position:relative}
+.bar i{position:absolute;inset:0;width:50%;background:var(--green)}
+#h-fuel{background:var(--gold)!important}
+#h-modes{color:var(--cyan)}
+#h-warp{color:var(--violet)}
+#h-target{color:var(--gold);margin-top:2px}
+#h-sys{color:#c9cbd6;font-size:17px;margin-top:4px}
+#toast{position:fixed;left:50%;top:calc(76px + env(safe-area-inset-top,0px));transform:translateX(-50%);font:12px/1.6 'Press Start 2P',monospace;color:var(--gold);text-shadow:2px 2px 0 #000,-1px -1px 0 #000;text-align:center;pointer-events:none;width:min(90vw,560px)}
+#hint{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom,0px));background:var(--panel);padding:4px 10px;border:2px solid #000;text-align:center;pointer-events:none;width:max-content;max-width:min(94vw,760px);text-shadow:2px 2px 0 #000}
+#ctx{position:fixed;right:calc(8px + env(safe-area-inset-right,0px));top:calc(190px + env(safe-area-inset-top,0px));display:grid;grid-template-columns:repeat(2,auto);gap:6px;justify-content:end}
+#ctx button{min-height:38px;padding:8px 9px;font-size:9px}
+button{font:11px 'Press Start 2P',monospace;color:var(--ink);background:#262a38;border:2px solid #000;box-shadow:inset -2px -2px 0 #141620,inset 2px 2px 0 #444a60;padding:10px 12px;min-height:44px;cursor:pointer}
+button:hover{background:#30354a}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.hot{background:#b8860b;color:#000;box-shadow:inset -2px -2px 0 #6b4e05,inset 2px 2px 0 #ffd75a}
+button.red{background:#8e1f17}
+button.on{background:#4a2d7a}
+button:disabled{opacity:.45;cursor:not-allowed}
+#dbg{position:fixed;left:calc(8px + env(safe-area-inset-left,0px));top:calc(132px + env(safe-area-inset-top,0px));font:16px/1.1 VT323,monospace;background:rgba(0,0,0,.72);padding:6px;white-space:pre-wrap;pointer-events:none;color:#9f9;max-width:min(560px,92vw);overflow-wrap:anywhere}
+#dbgbtn{position:fixed;left:calc(194px + env(safe-area-inset-left,0px));top:calc(8px + env(safe-area-inset-top,0px));min-height:28px;padding:6px 8px;font-size:9px;opacity:.7}
+#touch{position:fixed;inset:auto 0 0 0;height:0;display:none}
+body.touch #touch{display:block}
+body.touch #hint{bottom:calc(196px + env(safe-area-inset-bottom,0px));font-size:17px}
+#joy{position:fixed;left:calc(18px + env(safe-area-inset-left,0px));bottom:calc(22px + env(safe-area-inset-bottom,0px));width:140px;height:140px;border-radius:50%;background:rgba(255,255,255,.06);border:3px solid rgba(255,255,255,.18);touch-action:none}
+#knob{position:absolute;left:45px;top:45px;width:50px;height:50px;border-radius:50%;background:rgba(255,204,26,.55);border:3px solid #000}
+#pad{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:repeat(3,58px);gap:6px}
+#pad button{padding:0;font-size:9px;min-height:52px;touch-action:none}
+#pad button.on{background:#b8860b;color:#000}
+body[data-state=walk] .pilot-only{visibility:hidden}
+body:is([data-state=dock],[data-state=build],[data-state=galaxy]) :is(#touch,#hint,#ctx){display:none}
+.modal{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(2,3,8,.55);padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px))}
+.card{background:#0d0f19;border:3px solid #000;box-shadow:0 0 0 3px #2b3044,8px 8px 0 rgba(0,0,0,.6);padding:16px 18px;width:min(580px,100%);max-height:100%;overflow:auto}
+.card h1{font:22px/1.3 'Press Start 2P',monospace;color:var(--gold);margin:0 0 4px;text-shadow:3px 3px 0 #8e1f17}
+.card h2{font:12px/1.4 'Press Start 2P',monospace;color:var(--gold);margin:14px 0 6px}
+.card p{margin:4px 0;color:#c9cbd6}
+.card .grid{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 10px;align-items:center}
+.card .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.prog{height:14px;background:#1b1d27;border:2px solid #000;margin:6px 0}
+.prog i{display:block;height:100%;background:var(--green)}
+input#seed{font:20px VT323,monospace;background:#05060c;color:var(--gold);border:2px solid #2b3044;padding:8px;width:100%;min-height:44px}
+.keys{columns:2;column-gap:18px;font-size:18px;color:#c9cbd6}
+.keys b{color:var(--gold);font-weight:normal}
+.tok{font:16px/1.25 VT323,monospace;color:var(--cyan);overflow-wrap:anywhere;background:#05060c;border:1px solid #2b3044;padding:6px}
+@media(max-width:520px){.keys{columns:1}.card h1{font-size:17px}}
+#build,#gal{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:3px solid #000;box-shadow:0 -3px 0 #2b3044;padding:10px max(12px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:8px;max-height:48vh;overflow:auto}
+#palette{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}
+#palette button{flex:none;text-align:left;font-size:9px;line-height:1.5;width:168px;white-space:normal;scroll-snap-align:start}
+#palette button small{display:block;font:16px VT323,monospace;color:#c9cbd6}
+#palette button.hot small{color:#111}
+#btools,#gtools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#bstats{font-size:18px;color:#c9cbd6;flex:1 1 260px}
+#bstats b,#ginfo b{color:var(--gold);font-weight:normal}
+#binfo{font-size:17px;color:var(--cyan);min-height:20px}
+#ginfo{font-size:18px;color:#c9cbd6;flex:1 1 260px}
+#flash{position:fixed;inset:0;background:#e8dcff;opacity:0;pointer-events:none;transition:opacity .6s}
+[hidden]{display:none!important}
+</style>
+
+<canvas id="stars" class="layer"></canvas>
+<svg id="vec" class="layer" xmlns="http://www.w3.org/2000/svg"><defs id="vecdefs"></defs><g id="vecw"></g></svg>
+<canvas id="view" class="layer"></canvas>
+<div id="flash"></div>
+
+<div id="tl" class="hudbox">
+  <div class="money" id="h-cr">$0</div>
+  <div class="row"><span>FUEL</span><div class="bar"><i id="h-fuel"></i></div></div>
+  <div class="row"><span>HULL</span><div class="bar"><i id="h-hull"></i></div></div>
+  <div class="row"><span>CARGO</span><b id="h-cargo">0/0</b></div>
+</div>
+<div id="tr" class="hudbox">
+  <div><span>ALT</span> <b id="h-alt">0</b></div>
+  <div><span>VEL</span> <b id="h-vel">0</b></div>
+  <div id="h-warp"></div>
+  <div id="h-modes"></div>
+  <div id="h-target"></div>
+  <div id="h-sys"></div>
+</div>
+<button id="dbgbtn" data-tap="debug">DBG</button>
+<div id="ctx">
+  <button data-tap="warpDown">WARP −</button>
+  <button data-tap="warpUp">WARP +</button>
+  <button id="b-cruise" data-tap="cruise">CRUISE</button>
+  <button data-tap="galaxy">GALAXY</button>
+  <button id="b-build" data-tap="build">BUILD</button>
+  <button id="b-port" class="hot" data-tap="port" hidden>PORT</button>
+  <button id="b-tow" class="red" data-tap="tow" hidden>TOW $150</button>
+</div>
+<div id="toast"></div>
+<div id="hint"></div>
+<div id="dbg" hidden></div>
+
+<div id="touch">
+  <div id="joy"><div id="knob"></div></div>
+  <div id="pad">
+    <button class="pilot-only" data-act="laser">LASER</button>
+    <button class="pilot-only" data-act="brake">BRAKE</button>
+    <button data-act="use">USE</button>
+    <button class="pilot-only" data-act="strafeL">◀ SL</button>
+    <button class="pilot-only" data-act="strafeR">SR ▶</button>
+    <button data-act="auto">AUTO</button>
+    <button class="pilot-only" data-act="assist">ASST</button>
+    <button data-act="map">MAP</button>
+    <button data-act="target">TGT</button>
+  </div>
+</div>
+
+<div id="dock" class="modal" hidden><div class="card" id="dockcard"></div></div>
+
+<div id="build" hidden>
+  <div id="btools">
+    <button id="t-place" class="hot">PLACE</button>
+    <button id="t-rotate">ROTATE</button>
+    <button id="t-remove">CUT</button>
+    <span id="bstats"></span>
+    <button id="t-done" class="hot">DONE</button>
+  </div>
+  <div id="palette"></div>
+  <div id="binfo"></div>
+</div>
+
+<div id="gal" hidden>
+  <div id="gtools">
+    <span id="ginfo"></span>
+    <button id="g-here">HERE</button>
+    <button id="g-jump" class="hot" disabled>JUMP</button>
+    <button id="g-close">CLOSE</button>
+  </div>
+  <div class="tok" id="gtok"></div>
+</div>
+
+<div id="start" class="modal">
+  <div class="card">
+    <h1>VOID FREIGHT</h1>
+    <p>8,000 stars. Real-scale systems. A ship you bolt together yourself — and space doesn't care how small you are.</p>
+    <h2>GALAXY SEED</h2>
+    <input id="seed" autocomplete="off" spellcheck="false">
+    <div class="btns">
+      <button id="s-new" class="hot">NEW GAME</button>
+      <button id="s-cont" hidden>CONTINUE</button>
+      <button id="s-rand">RANDOM SEED</button>
+    </div>
+    <h2>CONTROLS</h2>
+    <div class="keys">
+      <div><b>W / S</b> thrust fwd / back</div>
+      <div><b>A / D</b> rotate</div>
+      <div><b>Q / E</b> strafe</div>
+      <div><b>SPACE</b> mining laser</div>
+      <div><b>X</b> brake (auto retro-burn)</div>
+      <div><b>F</b> leave seat / take helm</div>
+      <div><b>B</b> build mode</div>
+      <div><b>, / .</b> time warp − / +</div>
+      <div><b>C</b> cruise drive mode</div>
+      <div><b>G</b> galaxy map + jump</div>
+      <div><b>T</b> autopilot · <b>TAB</b> target</div>
+      <div><b>M</b> map · <b>wheel</b> zoom</div>
+      <div><b>R</b> rotation assist</div>
+      <div><b>P</b> spaceport (landed)</div>
+      <div><b>`</b> debug + coordinates</div>
+    </div>
+    <p style="margin-top:10px">Touch: left stick flies or walks, buttons on the right, pinch to zoom.</p>
+  </div>
+</div>
+
+<script>
+{
+'use strict';
+/* =====================================================================
+   VOID FREIGHT — single file. Canvas 2D for pixels, SVG for big spheres.
+
+   UNITS: km, tonnes, seconds. Force t·km/s² (module stats are in kN).
+   One module cell = 10 m. Real G, real light year, real AU.
+
+   CLASS TREE (everything physical starts at Newtonian):
+     Newtonian ............ mass
+       ├─ Module .......... a massive PART that sums into its Assembly
+       └─ Body ............ position, velocity, spin, forces, impulses, galactic token
+            ├─ RailBody ... follows an exact Kepler orbit (kinematic, still has mass + gravity)
+            │    ├─ Star
+            │    ├─ Planet (Mineable) ── Moon
+            │    └─ Asteroid (Mineable)
+            ├─ Assembly ... free rigid body of Modules (ship, derelict, debris)
+            └─ Crew ....... rides an Assembly, adds its mass
+
+   COORDINATES (three tiers, each precise for its job):
+     galaxy  : stars in light years (Galaxy, quadrants Q1–Q4, 25-ly chunks)
+     token   : <Q/STAR:ly+km|…×3> distances to the 3 nearest stars → trilateration
+     system  : km from the system's star — the only frame physics runs in
+
+   STORAGE: GalaxyDB is a tree (galaxy → quadrant → star → paths). Everything
+   is regenerated from seeds, so it stores only what CHANGED, as XML.
+
+   Code map: 0 CONFIG · 1 UTIL · 2 EVENTS · 3 INPUT · 4 PHYSICS CORE · 5 CAPABILITIES
+   6 MODULES · 7 BODIES · 8 GALAXY + COORDS · 9 SYSTEM GEN · 10 WORLD · 11 DATABASE
+   12 AUTOPILOT · 13 CAMERA · 14 RENDERER · 15 STATES + BUILDER · 16 HUD · 17 GAME
+   ===================================================================== */
+
+/* ===== 0. CONFIG ===================================================== */
+const CFG = Object.freeze({
+  DT: 1 / 60, MAX_SUBSTEPS: 240,
+  CELL: 0.01,                         // km per module cell (10 m)
+  G: 6.674e-17,                       // km³ / (t·s²)
+  LY_KM: 9.4607e12, AU_KM: 1.495979e8, SUN_MASS: 1.989e27, SUN_R: 696000,
+  GRAV_SOURCE_MIN_MASS: 1e15,         // lighter bodies feel gravity but don't meaningfully pull
+  WELL_G: 5e-5,                       // km/s². Above this you are "in a gravity well": no cruise, no jump
+  GALAXY_STARS: 8000, GALAXY_R: 600, GALAXY_ARMS: 4, CHUNK_LY: 25,
+  SVG_MIN_PX: 1.5, SVG_MAX_PX: 3500,  // screen radius range in which spheres are SVG
+  WARPS: [1, 10, 100, 1000, 10000],
+  CREW_SPEED: 3.2, CREW_R: 0.22, CREW_MASS: 0.09,
+  SAFE_LAND: 0.006, GEAR_BONUS: 0.004, SAFE_BUMP: 0.005,   // km/s
+  PRICES: { iron: 4, ice: 6, plat: 28 },
+  ORE_NAMES: { iron: 'Iron', ice: 'Ice', plat: 'Platinum' },
+  ORE_COLORS: { iron: '#9a7a62', ice: '#a8e2f6', plat: '#e8d77a' },
+  FUEL_PRICE: 1.5, REPAIR_PRICE: 2, TOW_PRICE: 150, SELL_BACK: 0.8, JUMP_FUEL_PER_LY: 2,
+  COLONY_LEVELS: [0, 150, 400, 900, 1800, 3500, 6000, 10000],
+  START_CREDITS: 600, MAX_DERELICTS: 40,
+  SAVE_KEY: 'voidfreight.v3',
+});
+const CELL = CFG.CELL, LY = CFG.LY_KM, AU = CFG.AU_KM;
+const U = CELL / 16;                  // km per sprite unit (module art is drawn on a 16-unit cell)
+
+/* ===== 1. UTIL ======================================================= */
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const TAU = Math.PI * 2;
+const wrapAngle = a => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+const V = {
+  rot(x, y, a) { const c = Math.cos(a), s = Math.sin(a); return { x: x * c - y * s, y: x * s + y * c }; },
+  dist: (a, b) => Math.hypot(a.x - b.x, a.y - b.y),
+};
+const DIR4 = [{ x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }, { x: 1, y: 0 }];
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+class RNG {
+  constructor(seed) { this.seed = seed >>> 0; this.next = mulberry32(this.seed); }
+  float(a = 0, b = 1) { return a + (b - a) * this.next(); }
+  int(a, b) { return Math.floor(this.float(a, b + 1)); }
+  pick(arr) { return arr[Math.floor(this.next() * arr.length)]; }
+  gauss() { const u = Math.max(1e-9, this.next()), v = this.next(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v); }
+}
+function hashString(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function hash2(x, y, s) { let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(s | 0, 982451653)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+function noise2(x, y, s) {
+  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return lerp(lerp(hash2(ix, iy, s), hash2(ix + 1, iy, s), u), lerp(hash2(ix, iy + 1, s), hash2(ix + 1, iy + 1, s), u), v);
+}
+function fbm(x, y, s, oct = 4) { let sum = 0, amp = 0.5, f = 1, norm = 0; for (let i = 0; i < oct; i++) { sum += noise2(x * f, y * f, s + i * 17) * amp; norm += amp; amp *= 0.5; f *= 2.03; } return sum / norm; }
+const hexRgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const _shadeCache = new Map();
+function shade(hex, amt) {
+  const k = hex + amt; let v = _shadeCache.get(k); if (v) return v;
+  let [r, g, b] = hexRgb(hex);
+  if (amt >= 0) { r += (255 - r) * amt; g += (255 - g) * amt; b += (255 - b) * amt; } else { r *= 1 + amt; g *= 1 + amt; b *= 1 + amt; }
+  v = `rgb(${r | 0},${g | 0},${b | 0})`; _shadeCache.set(k, v); return v;
+}
+const SYL = ['ka', 've', 'lo', 'tor', 'an', 'is', 'or', 'ze', 'mi', 'qua', 'ra', 'thel', 'ne', 'xu', 'dar', 'sol', 'ia', 'ven'];
+function makeName(rng, n) { let s = ''; for (let i = 0; i < n; i++) s += rng.pick(SYL); return s[0].toUpperCase() + s.slice(1); }
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+let _uid = 0; const uid = () => ++_uid;
+function fmtDist(km) {
+  const a = Math.abs(km);
+  if (a < 1) return (km * 1000).toFixed(0) + ' m';
+  if (a < 1e6) return (a < 100 ? km.toFixed(1) : km.toFixed(0)) + ' km';
+  if (a < LY * 0.05) return (km / AU).toFixed(2) + ' AU';
+  return (km / LY).toFixed(2) + ' ly';
+}
+function fmtSpeed(v) { return v < 1 ? (v * 1000).toFixed(1) + ' m/s' : v < 1000 ? v.toFixed(2) + ' km/s' : (v / 1000).toFixed(1) + 'k km/s'; }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+/* ===== 2. EVENTS ======================================================
+   Emitted: module:added, module:removed, module:destroyed, assembly:split,
+            contact, ore:mined, colony:level, system:loaded, jump          */
+class Events {
+  constructor() { this.map = new Map(); }
+  on(type, fn) { if (!this.map.has(type)) this.map.set(type, []); this.map.get(type).push(fn); return () => this.off(type, fn); }
+  off(type, fn) { const l = this.map.get(type); if (l) this.map.set(type, l.filter(f => f !== fn)); }
+  emit(type, data) { const l = this.map.get(type); if (l) for (const fn of l) fn(data); }
+}
+
+/* ===== 3. INPUT ====================================================== */
+const BIND = {
+  up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+  strafeL: ['KeyQ'], strafeR: ['KeyE'], laser: ['Space'], brake: ['KeyX'],
+  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], target: ['Tab'], map: ['KeyM'],
+  port: ['KeyP'], debug: ['Backquote'], build: ['KeyB'], galaxy: ['KeyG'], cruise: ['KeyC'],
+  warpUp: ['Period'], warpDown: ['Comma'], tow: [],
+};
+class Input {
+  constructor() {
+    this.keys = new Set(); this.pressed = new Set(); this.held = new Set(); this.tapped = new Set();
+    this.joy = { x: 0, y: 0 };
+    addEventListener('keydown', e => {
+      if (e.target && e.target.tagName === 'INPUT') return;
+      if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backquote'].includes(e.code)) e.preventDefault();
+      if (!e.repeat) this.pressed.add(e.code);
+      this.keys.add(e.code);
+    });
+    addEventListener('keyup', e => this.keys.delete(e.code));
+    addEventListener('blur', () => this.reset());
+  }
+  reset() { this.keys.clear(); this.held.clear(); this.pressed.clear(); this.tapped.clear(); this.joy.x = this.joy.y = 0; }
+  isDown(a) { return this.held.has(a) || (BIND[a] || []).some(k => this.keys.has(k)); }
+  hit(a) { let got = this.tapped.delete(a); for (const k of BIND[a] || []) if (this.pressed.delete(k)) got = true; return got; }
+  move() {
+    let x = this.joy.x, y = this.joy.y;
+    if (this.isDown('left')) x -= 1; if (this.isDown('right')) x += 1;
+    if (this.isDown('up')) y -= 1; if (this.isDown('down')) y += 1;
+    const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+    return { x, y };
+  }
+  endFrame() { this.pressed.clear(); this.tapped.clear(); }
+}
+
+/* ===== 4. PHYSICS CORE ================================================ */
+class Newtonian {
+  constructor(mass = 1) { this._mass = mass; }
+  get mass() { return this._mass; }
+  set mass(m) { this._mass = m; }
+  get invMass() { const m = this.mass; return m > 0 && isFinite(m) ? 1 / m : 0; }
+}
+/** Exact two-body Kepler orbit (2D) around `parent`. dir = -1 for retrograde. */
+class Orbit {
+  constructor(parent, a, e, w, M0, t0, mu, dir = 1) {
+    this.parent = parent; this.a = a; this.e = e; this.w = w; this.M0 = M0; this.t0 = t0; this.mu = mu;
+    this.n = dir * Math.sqrt(mu / (a * a * a)); this.b = a * Math.sqrt(1 - e * e);
+  }
+  get period() { return TAU / Math.abs(this.n); }
+  /** Position + velocity relative to the parent at time t. */
+  rel(t) {
+    const e = this.e; const M = (this.M0 + this.n * (t - this.t0)) % TAU;
+    let E = e < 0.8 ? M : Math.PI;
+    for (let i = 0; i < 8; i++) { const f = E - e * Math.sin(E) - M; E -= f / (1 - e * Math.cos(E)); }
+    const cE = Math.cos(E), sE = Math.sin(E), Ed = this.n / (1 - e * cE);
+    const x = this.a * (cE - e), y = this.b * sE, vx = -this.a * sE * Ed, vy = this.b * cE * Ed;
+    const c = Math.cos(this.w), s = Math.sin(this.w);
+    return { x: x * c - y * s, y: x * s + y * c, vx: vx * c - vy * s, vy: vx * s + vy * c };
+  }
+  pointAt(E) { const x = this.a * (Math.cos(E) - this.e), y = this.b * Math.sin(E), c = Math.cos(this.w), s = Math.sin(this.w); return { x: x * c - y * s, y: x * s + y * c }; }
+}
+class Body extends Newtonian {
+  constructor(mass = 1) {
+    super(mass);
+    this.id = uid(); this.path = '';
+    this.pos = { x: 0, y: 0 }; this.vel = { x: 0, y: 0 };
+    this.angle = 0; this.angVel = 0; this.inertia = 1;
+    this.force = { x: 0, y: 0 }; this.torque = 0;
+    this.radius = 0; this.alive = true; this.friction = 0.6;
+    this.kinematic = false; this.system = null;
+  }
+  get invMass() { return this.kinematic ? 0 : super.invMass; }
+  get invInertia() { return this.kinematic || !(this.inertia > 0) ? 0 : 1 / this.inertia; }
+  get boundR() { return this.radius; }
+  get gravitySource() { return this.mass >= CFG.GRAV_SOURCE_MIN_MASS; }
+  /** Every body can say where it is in the galaxy. */
+  get token() { return this.system ? Coord.encode(this.system.galaxy, this.system.rec, this.pos) : ''; }
+  applyForce(fx, fy) { this.force.x += fx; this.force.y += fy; }
+  applyForceAt(fx, fy, rx, ry) { this.force.x += fx; this.force.y += fy; this.torque += rx * fy - ry * fx; }
+  applyImpulse(jx, jy, rx, ry) { const im = this.invMass, ii = this.invInertia; this.vel.x += jx * im; this.vel.y += jy * im; this.angVel += (rx * jy - ry * jx) * ii; }
+  velAt(rx, ry) { return { x: this.vel.x - this.angVel * ry, y: this.vel.y + this.angVel * rx }; }
+  circles() { return [{ x: this.pos.x, y: this.pos.y, r: this.radius, part: null }]; }
+  restitution() { return 0.3; }
+  laserHit() { return null; }
+  preStep() {} postStep() {} onContact() {} afterStep() {}
+  integrate(dt) {
+    const im = this.invMass;
+    this.vel.x += this.force.x * im * dt; this.vel.y += this.force.y * im * dt;
+    this.pos.x += this.vel.x * dt; this.pos.y += this.vel.y * dt;
+    this.angVel = clamp(this.angVel + this.torque * this.invInertia * dt, -6, 6);
+    this.angle = wrapAngle(this.angle + this.angVel * dt);
+  }
+}
+/** Follows an exact orbit. Still has mass and gravity; nothing pushes it off its rails. */
+class RailBody extends Body {
+  constructor(mass, radius, orbit) { super(mass); this.radius = radius; this.orbit = orbit; this.kinematic = true; this.inertia = 0.4 * mass * radius * radius; this.friction = 0.9; }
+  update(t) {
+    if (!this.orbit) return;
+    const s = this.orbit.rel(t), p = this.orbit.parent;
+    this.pos.x = p.pos.x + s.x; this.pos.y = p.pos.y + s.y; this.vel.x = p.vel.x + s.vx; this.vel.y = p.vel.y + s.vy;
+  }
+  restitution() { return 0; }
+  get soi() { return this.orbit ? this.orbit.a * Math.pow(this.mass / this.orbit.parent.mass, 0.4) : Infinity; }
+  get wellR() { return Math.sqrt(CFG.G * this.mass / CFG.WELL_G); }
+}
+
+/* ===== 5. CAPABILITIES (mixins) =====================================
+   Module mixins add stats, a tag in this.caps, and a draw layer.
+   Mineable is a BODY mixin: planets, moons and asteroids all share it. */
+const Mineable = B => class extends B {
+  constructor(...a) { super(...a); this.composition = { iron: 1 }; this.oreLeft = Infinity; this.maxOre = Infinity; this.minedTotal = 0; this.yieldRate = 1; }
+  pickOre() { let r = Math.random(); for (const k in this.composition) { r -= this.composition[k]; if (r <= 0) return k; } return Object.keys(this.composition)[0]; }
+  laserHit(amount, hit, world) {
+    if (this.oreLeft <= 0) return null;
+    const take = Math.min(amount * this.yieldRate, this.oreLeft);
+    this.oreLeft -= take; this.minedTotal += take;
+    this.onMined(world);
+    return { type: this.pickOre(), amount: take };
+  }
+  onMined() {}
+};
+const Walkable = B => class extends B {
+  static stats = { walkable: true };
+  drawBody(ctx, v) {
+    if (!v.interior) return super.drawBody(ctx, v);
+    ctx.fillStyle = '#23262d'; ctx.fillRect(-8, -8, 16, 16);
+    ctx.fillStyle = '#353a44'; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) ctx.fillRect(-7.5 + i * 8, -7.5 + j * 8, 7, 7);
+    ctx.fillStyle = '#41474f'; ctx.fillRect(-7.5, -7.5, 15, 1);
+  }
+};
+const Storage = B => class extends B {
+  static stats = { fuelCap: 0, oreCap: 0, showTank: true };
+  constructor(...a) { super(...a); this.caps.add('storage'); }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    const s = this.stats;
+    if (s.oreCap > 0) {
+      if (v.interior && s.walkable) {
+        const n = Math.ceil(this.oreTotal / s.oreCap * 4 - 0.001), main = ['plat', 'ice', 'iron'].reduce((a, k) => this.ore[k] > (this.ore[a] || 0) ? k : a, 'iron');
+        const spots = [[-6, -6], [0.5, -6], [-6, 0.5], [0.5, 0.5]];
+        for (let i = 0; i < n; i++) { const [x, y] = spots[i]; ctx.fillStyle = '#5b3d1e'; ctx.fillRect(x, y, 5.5, 5.5); ctx.fillStyle = CFG.ORE_COLORS[main]; ctx.fillRect(x + 1, y + 1, 3.5, 3.5); }
+      } else { ctx.fillStyle = shade(s.color, -0.4); for (let i = -1; i <= 1; i++) ctx.fillRect(i * 4.5 - 0.5, -7, 1, 14); }
+    }
+    if (s.fuelCap > 0 && s.showTank) {
+      const r = Math.min(5.5, 2.5 + s.fuelCap / 40);
+      ctx.fillStyle = '#5c1712'; ctx.beginPath(); ctx.arc(0.6, 0.6, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#d23b2e'; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#f1e8dc'; ctx.fillRect(-r, -0.8, r * 2, 1.6);
+      ctx.fillStyle = '#ff9b8a'; ctx.fillRect(-r * 0.5, -r * 0.7, r * 0.5, r * 0.35);
+    }
+  }
+};
+const Thrust = B => class extends B {
+  static stats = { thrust: 200, burn: 1 / 650, rotatable: true, rcs: false, cruise: false, nozzle: 1 };   // thrust kN, burn = fuel per kN·s
+  constructor(...a) { super(...a); this.caps.add('thrust'); }
+  get exhaust() { return DIR4[this.rot]; }
+  get force() { const e = DIR4[this.rot]; return { x: -e.x, y: -e.y }; }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    const k = this.stats.nozzle, top = 8 - 6 * k, w0 = 3 * k, w1 = Math.min(7.5, 5 * k);
+    ctx.fillStyle = '#1a1c21'; ctx.beginPath(); ctx.moveTo(-w0 - 1, top); ctx.lineTo(w0 + 1, top); ctx.lineTo(w1 + 1, 8); ctx.lineTo(-w1 - 1, 8); ctx.fill();
+    ctx.fillStyle = this.stats.cruise ? '#7fa3c8' : '#9aa1ab'; ctx.beginPath(); ctx.moveTo(-w0, top); ctx.lineTo(w0, top); ctx.lineTo(w1, 8); ctx.lineTo(-w1, 8); ctx.fill();
+    ctx.fillStyle = this.throttle > 0.05 ? (this.stats.cruise ? '#8fd8ff' : `rgba(255,${120 + 100 * this.throttle | 0},40,1)`) : '#2a2d33';
+    ctx.fillRect(-w1 + 1.2, 6.5, (w1 - 1.2) * 2, 1.5);
+  }
+  drawFX(ctx, v) {
+    super.drawFX(ctx, v);
+    if (this.throttle < 0.03) return;
+    const k = this.stats.nozzle, w = Math.min(7, 4.5 * k), L = (5 + 16 * this.throttle) * k * (0.8 + Math.random() * 0.45) * (this.stats.cruise ? 1.8 : 1);
+    const flame = (col, ww, ll) => { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-ww, 8); ctx.lineTo(ww, 8); ctx.lineTo(0, 8 + ll); ctx.fill(); };
+    if (this.stats.cruise) { flame('#3d7bff', w * 0.7, L); flame('#9fe0ff', w * 0.4, L * 0.75); flame('#ffffff', w * 0.18, L * 0.45); }
+    else { flame('#ff5a1f', w, L); flame('#ffc02a', w * 0.65, L * 0.7); flame('#fff6c8', w * 0.3, L * 0.4); }
+  }
+};
+const Torque = B => class extends B {
+  static stats = { torque: 20000, gyroVisible: true };   // kN·m
+  constructor(...a) { super(...a); this.caps.add('torque'); this.spin = 0; }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    if (!this.stats.gyroVisible) return;
+    this.spin += 0.05 + Math.abs(this.throttle) * 0.5;
+    ctx.fillStyle = '#16181d'; ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#3fb6ff'; ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#16181d'; ctx.beginPath(); ctx.arc(0, 0, 3, 0, TAU); ctx.fill();
+    ctx.save(); ctx.rotate(this.spin); ctx.fillStyle = '#e6f6ff'; ctx.fillRect(-4.5, -0.8, 9, 1.6); ctx.restore();
+  }
+};
+const Station = B => class extends B {
+  static stats = { station: 'helm' };
+  constructor(...a) { super(...a); this.caps.add('station'); }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    if (v.interior) {
+      ctx.fillStyle = '#14161b'; ctx.fillRect(-7, -7.5, 14, 4);
+      for (let i = 0; i < 5; i++) { ctx.fillStyle = ((v.t * 3 + i * 1.7) % 3) < 1.6 ? ['#7dff5a', '#ffcc1a', '#5fd0ff', '#ff4a3a', '#7dff5a'][i] : '#2b3040'; ctx.fillRect(-6 + i * 2.6, -6.5, 1.6, 1.4); }
+      ctx.fillStyle = '#7d1d16'; ctx.fillRect(-3, -1, 6, 6); ctx.fillStyle = '#b8342a'; ctx.fillRect(-3, 2.5, 6, 2.5);
+    } else {
+      ctx.fillStyle = '#123044'; ctx.beginPath(); ctx.moveTo(-5.5, 1); ctx.lineTo(5.5, 1); ctx.lineTo(4, -6.5); ctx.lineTo(-4, -6.5); ctx.fill();
+      ctx.fillStyle = '#5fd0ff'; ctx.beginPath(); ctx.moveTo(-4.5, 0); ctx.lineTo(4.5, 0); ctx.lineTo(3.2, -5.5); ctx.lineTo(-3.2, -5.5); ctx.fill();
+      ctx.fillStyle = '#d8f6ff'; ctx.fillRect(-2.6, -4.8, 1.6, 3);
+    }
+  }
+};
+const Miner = B => class extends B {
+  static stats = { laserRange: 0.4, laserRate: 7, rotatable: true };
+  constructor(...a) { super(...a); this.caps.add('miner'); this.firing = false; }
+  get aim() { const e = DIR4[this.rot]; return { x: -e.x, y: -e.y }; }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    ctx.fillStyle = '#1a1c21'; ctx.fillRect(-2.5, -8.5, 5, 10);
+    ctx.fillStyle = '#b8bec8'; ctx.fillRect(-1.8, -8, 3.6, 9);
+    ctx.fillStyle = '#2a2d33'; ctx.beginPath(); ctx.arc(0, 2, 4.5, 0, TAU); ctx.fill();
+    ctx.fillStyle = this.firing ? '#ff6a5a' : '#8e1f17'; ctx.fillRect(-1.2, -8.6, 2.4, 2);
+  }
+};
+const Gear = B => class extends B {
+  static stats = { gearBonus: CFG.GEAR_BONUS };
+  constructor(...a) { super(...a); this.caps.add('gear'); }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    ctx.fillStyle = '#1a1c21'; ctx.fillRect(-1.5, -5, 3, 12);
+    ctx.fillStyle = '#ffcc1a'; ctx.fillRect(-6, 5, 12, 3);
+    ctx.fillStyle = '#1a1c21'; for (let i = -6; i < 6; i += 3) ctx.fillRect(i, 5, 1.5, 3);
+  }
+};
+const Jump = B => class extends B {
+  static stats = { jumpRating: 450 };   // ly·t: range = rating / ship mass
+  constructor(...a) { super(...a); this.caps.add('jump'); this.glow = 0; }
+  drawBody(ctx, v) {
+    super.drawBody(ctx, v);
+    this.glow += 0.06;
+    ctx.fillStyle = '#1c1030'; ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(200,155,255,${0.55 + 0.35 * Math.sin(this.glow)})`; ctx.beginPath(); ctx.arc(0, 0, 4.2, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#f4ecff'; ctx.fillRect(-1, -1, 2, 2);
+  }
+};
+
+/* ===== 6. MODULES ==================================================== */
+class Module extends Newtonian {
+  static stats = { key: 'module', name: 'Module', mass: 1, cost: 10, hp: 40, color: '#8b96a3', walkable: false, rotatable: false, unique: false, desc: '' };
+  static resolve(C) {
+    if (Object.hasOwn(C, '_resolved')) return C._resolved;
+    const chain = [];
+    for (let c = C; c && c !== Function.prototype; c = Object.getPrototypeOf(c)) if (Object.hasOwn(c, 'stats')) chain.unshift(c.stats);
+    C._resolved = Object.freeze(Object.assign({}, ...chain));
+    return C._resolved;
+  }
+  constructor(gx, gy, rot = 0) {
+    super(0);
+    this.gx = gx; this.gy = gy; this.rot = rot;
+    this.caps = new Set(); this.stats = Module.resolve(this.constructor);
+    this.hp = this.stats.hp; this.throttle = 0; this.fuel = 0; this.ore = { iron: 0, ice: 0, plat: 0 };
+  }
+  get mass() { return this.stats.mass + this.fuel * 0.004 + this.oreTotal * 0.05; }
+  set mass(_) {}
+  has(cap) { return this.caps.has(cap); }
+  get oreTotal() { return this.ore.iron + this.ore.ice + this.ore.plat; }
+  drawBody(ctx, v) {
+    const c = this.stats.color;
+    ctx.fillStyle = shade(c, -0.6); ctx.fillRect(-8, -8, 16, 16);
+    ctx.fillStyle = c; ctx.fillRect(-7, -7, 14, 14);
+    ctx.fillStyle = shade(c, 0.3); ctx.fillRect(-7, -7, 14, 1.5);
+    ctx.fillStyle = shade(c, -0.25); ctx.fillRect(-7, 5.5, 14, 1.5);
+    if (v.interior) { ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(-7, -7, 14, 14); }
+  }
+  drawFX() {}
+  draw(ctx, v) {
+    ctx.save(); if (this.stats.rotatable) ctx.rotate(this.rot * Math.PI / 2);
+    this.drawBody(ctx, v);
+    const dmg = 1 - this.hp / this.stats.hp;
+    if (dmg > 0.3) { ctx.fillStyle = `rgba(10,8,6,${dmg * 0.7})`; ctx.fillRect(-5, -2, 5, 4); ctx.fillRect(1, 2, 4, 3); }
+    ctx.restore();
+  }
+  drawEffects(ctx, v) { ctx.save(); if (this.stats.rotatable) ctx.rotate(this.rot * Math.PI / 2); this.drawFX(ctx, v); ctx.restore(); }
+  serialize() { return [this.stats.key, this.gx, this.gy, this.rot, +this.fuel.toFixed(2), Math.round(this.hp), +this.ore.iron.toFixed(1), +this.ore.ice.toFixed(1), +this.ore.plat.toFixed(1)].join(','); }
+}
+const MODS = {};
+const register = C => { MODS[Module.resolve(C).key] = C; return C; };
+
+const Hull = register(class Hull extends Walkable(Module) { static stats = { key: 'hull', name: 'Corridor', cost: 40, mass: 1, hp: 60, color: '#8b96a3', desc: 'Walkable hull. Links rooms.' }; });
+register(class ArmoredHull extends Hull {
+  static stats = { key: 'armor', name: 'Armored Hull', cost: 90, mass: 2.5, hp: 170, color: '#5d6875', desc: 'Inherits Corridor. Triple hit points, heavier.' };
+  drawBody(ctx, v) { super.drawBody(ctx, v); if (!v.interior) { ctx.fillStyle = '#3d4652'; ctx.fillRect(-7, -1, 14, 2); ctx.fillRect(-1, -7, 2, 14); } }
+});
+const Cockpit = register(class Cockpit extends Station(Torque(Storage(Walkable(Module)))) { static stats = { key: 'cockpit', name: 'Cockpit', cost: 0, mass: 3, hp: 90, color: '#e3e7ec', torque: 25000, fuelCap: 20, showTank: false, gyroVisible: false, unique: true, desc: 'Helm + small gyro + reserve tank.' }; });
+const CargoBay = register(class CargoBay extends Storage(Walkable(Module)) { static stats = { key: 'cargo', name: 'Cargo Bay', cost: 120, mass: 2, hp: 70, color: '#e2a12b', oreCap: 40, desc: 'Walkable hold, 40 ore.' }; });
+const FuelTank = register(class FuelTank extends Storage(Module) { static stats = { key: 'fuel', name: 'Fuel Tank', cost: 100, mass: 2, hp: 45, color: '#6b7078', fuelCap: 180, desc: '180 fuel.' }; });
+register(class FreightPod extends Storage(Module) { static stats = { key: 'pod', name: 'Freight Pod', cost: 160, mass: 2.5, hp: 60, color: '#b8792a', oreCap: 30, fuelCap: 50, desc: 'Blend: 30 ore + 50 fuel, not walkable.' }; });
+const MainEngine = register(class MainEngine extends Thrust(Module) { static stats = { key: 'engine', name: 'Main Engine', cost: 220, mass: 2.5, hp: 60, color: '#6a707a', thrust: 240, nozzle: 1, desc: '240 kN chemical. Rotate to aim it.' }; });
+register(class HeavyEngine extends MainEngine {
+  static stats = { key: 'heavy', name: 'Heavy Engine', cost: 480, mass: 5, hp: 90, color: '#4f555e', thrust: 520, burn: 1 / 560, nozzle: 1.3, desc: 'Inherits Main Engine. 520 kN, thirsty.' };
+  drawBody(ctx, v) { super.drawBody(ctx, v); ctx.fillStyle = '#ffcc1a'; ctx.fillRect(-7, -6, 14, 1.5); ctx.fillStyle = '#1a1c21'; for (let i = -7; i < 7; i += 3) ctx.fillRect(i, -6, 1.5, 1.5); }
+});
+const RCSThruster = register(class RCSThruster extends MainEngine { static stats = { key: 'rcs', name: 'RCS Thruster', cost: 70, mass: 0.5, hp: 35, color: '#7d8590', thrust: 60, burn: 1 / 650, nozzle: 0.5, rcs: true, desc: 'Inherits Main Engine. Small, also fires to rotate.' }; });
+const TankEngine = register(class TankEngine extends Thrust(Storage(Module)) { static stats = { key: 'tankengine', name: 'Tank Engine', cost: 300, mass: 3, hp: 60, color: '#8e3a32', thrust: 130, fuelCap: 60, nozzle: 0.85, desc: 'Blend: 130 kN engine with its own 60 fuel.' }; });
+register(class VectorEngine extends Torque(Thrust(Module)) { static stats = { key: 'vector', name: 'Vector Engine', cost: 380, mass: 3, hp: 55, color: '#545b66', thrust: 160, torque: 15000, nozzle: 0.8, desc: 'Blend: engine + gyro in one block.' }; });
+register(class CruiseDrive extends Thrust(Module) {
+  static stats = { key: 'cruise', name: 'Cruise Drive', cost: 450, mass: 4, hp: 60, color: '#3d5a80', thrust: 25, burn: 1 / 200000, nozzle: 0.9, cruise: true, desc: 'Fusion drive. Weak but sips fuel. Only outside gravity wells (C).' };
+});
+const Gyroscope = register(class Gyroscope extends Torque(Module) { static stats = { key: 'gyro', name: 'Gyroscope', cost: 180, mass: 1.5, hp: 50, color: '#59616c', torque: 40000, desc: 'Fuel-free rotation torque.' }; });
+const MiningLaser = register(class MiningLaser extends Miner(Module) { static stats = { key: 'laser', name: 'Mining Laser', cost: 260, mass: 1, hp: 40, color: '#6f7782', desc: 'Mines anything: rock, moons, planets, wrecks.' }; });
+const LandingGear = register(class LandingGear extends Gear(Module) { static stats = { key: 'gear', name: 'Landing Gear', cost: 60, mass: 0.5, hp: 80, color: '#4a4f57', desc: '+4 m/s safe touchdown each.' }; });
+register(class JumpDrive extends Jump(Module) { static stats = { key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
+
+/* ===== 7. BODIES ===================================================== */
+const STAR_TYPES = {
+  O: { w: 0.005, m: 18, r: 7, col: '#9bb0ff' }, B: { w: 0.02, m: 6, r: 3.5, col: '#aabfff' }, A: { w: 0.045, m: 2, r: 1.7, col: '#cad7ff' },
+  F: { w: 0.06, m: 1.3, r: 1.25, col: '#f8f7ff' }, G: { w: 0.09, m: 1, r: 1, col: '#fff1c4' }, K: { w: 0.16, m: 0.75, r: 0.8, col: '#ffd2a1' }, M: { w: 0.62, m: 0.35, r: 0.45, col: '#ffb07a' },
+};
+const BIOMES = {
+  rocky: [
+    { name: 'Temperate', atmo: '#78b4ff', base: '#1b4a86', shore: '#d8c98a', land: '#4f9a3c', high: '#2f6b2a', peak: '#8b8b7a', cap: '#eef1f3', comp: { iron: 0.8, ice: 0.15, plat: 0.05 } },
+    { name: 'Arid', atmo: '#ffb478', base: '#c2703a', shore: '#e8b070', land: '#dc9a52', high: '#b66b3a', peak: '#8a4a2a', crater: '#7a3f1f', comp: { iron: 0.9, plat: 0.1 } },
+    { name: 'Volcanic', atmo: '#ff6e46', base: '#2a2422', shore: '#1a1514', land: '#3d3532', high: '#5a4f49', peak: '#8b7d72', lake: '#ff6a1a', lakeEdge: '#b8320c', comp: { iron: 0.85, plat: 0.15 } },
+    { name: 'Jungle', atmo: '#8cffaa', base: '#1f6f6a', shore: '#c9c07a', land: '#2f8a2c', high: '#1c5a1d', peak: '#5f7a46', lake: '#173f4e', lakeEdge: '#c9c07a', comp: { iron: 0.7, ice: 0.3 } },
+  ],
+  dwarf: [{ name: 'Barren', atmo: '#9a9a9a', base: '#6b6560', shore: '#58524d', land: '#7d7670', high: '#948c85', peak: '#aaa39c', crater: '#4e4944', comp: { iron: 0.9, plat: 0.1 } }],
+  ice: [{ name: 'Frozen', atmo: '#b4e6ff', base: '#5d8fb8', shore: '#9fc4dc', land: '#d9ecf5', high: '#b5cbd8', peak: '#ffffff', cap: '#ffffff', comp: { ice: 0.9, iron: 0.1 } }],
+  gas: [
+    { name: 'Gas giant', atmo: '#ffd59a', bands: ['#c9a27a', '#e2c49a', '#a87a55', '#f1dcb8', '#b98d62'], comp: { ice: 1 } },
+    { name: 'Ice giant', atmo: '#a6e4ff', bands: ['#6fb3d6', '#8fd0ea', '#5a9cc4', '#b4e4f2', '#79bddc'], comp: { ice: 1 } },
+  ],
+};
+let _svgUid = 0;
+const svgEl = (ns, tag, attrs, parent) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+
+class Star extends RailBody {
+  constructor(rec) {
+    const T = STAR_TYPES[rec.letter];
+    super(T.m * CFG.SUN_MASS, T.r * CFG.SUN_R, null);
+    this.rec = rec; this.name = rec.key.split('/')[1]; this.color = T.col; this.path = 'S';
+  }
+  buildSVG(ns, defs) {
+    const R = this.radius, id = 'v' + (++_svgUid);
+    const glow = svgEl(ns, 'radialGradient', { id, gradientUnits: 'userSpaceOnUse', cx: 0, cy: 0, r: R * 3 }, defs);
+    svgEl(ns, 'stop', { offset: 0.3, 'stop-color': this.color, 'stop-opacity': 0.55 }, glow);
+    svgEl(ns, 'stop', { offset: 1, 'stop-color': this.color, 'stop-opacity': 0 }, glow);
+    const g = svgEl(ns, 'g', {});
+    svgEl(ns, 'circle', { r: R * 3, fill: `url(#${id})` }, g);
+    svgEl(ns, 'circle', { r: R, fill: this.color }, g);
+    svgEl(ns, 'circle', { r: R * 0.82, fill: '#ffffff', opacity: 0.55 }, g);
+    return { root: g };
+  }
+}
+class Planet extends Mineable(RailBody) {
+  constructor(o) {
+    super(o.mass, o.radius, o.orbit);
+    Object.assign(this, { name: o.name, kind: o.kind, biome: o.biome, path: o.path, noiseSeed: o.seed, svgSeed: o.seed * 7 + 3 });
+    this.composition = o.biome.comp; this.yieldRate = o.kind === 'gas' ? 0.25 : 0.45;
+  }
+  get g() { return CFG.G * this.mass / (this.radius * this.radius); }
+  get groundColor() { return this.kind === 'gas' ? this.biome.bands[0] : this.biome.land; }
+  /** Vector art, built lazily the first time it's in SVG range. */
+  buildSVG(ns, defs) {
+    const R = this.radius, B = this.biome, rng = new RNG(this.svgSeed), id = 'v' + (++_svgUid);
+    const blob = (cx, cy, r, rough, seed) => {
+      let d = ''; const n = 96;
+      for (let i = 0; i < n; i++) {
+        const th = i / n * TAU, f = fbm(Math.cos(th) * 1.7 + seed, Math.sin(th) * 1.7 + seed * 1.3, this.noiseSeed, 4), rr = Math.max(r * 0.25, r * (1 + (f - 0.5) * 2.4 * rough));
+        d += (i ? 'L' : 'M') + (cx + Math.cos(th) * rr).toFixed(1) + ' ' + (cy + Math.sin(th) * rr).toFixed(1);
+      }
+      return d + 'Z';
+    };
+    const atmo = svgEl(ns, 'radialGradient', { id: id + 'a', gradientUnits: 'userSpaceOnUse', cx: 0, cy: 0, r: R * 1.12 }, defs);
+    svgEl(ns, 'stop', { offset: 0.88, 'stop-color': B.atmo, 'stop-opacity': 0.55 }, atmo);
+    svgEl(ns, 'stop', { offset: 0.93, 'stop-color': B.atmo, 'stop-opacity': 0.16 }, atmo);
+    svgEl(ns, 'stop', { offset: 1, 'stop-color': B.atmo, 'stop-opacity': 0 }, atmo);
+    const sh = svgEl(ns, 'radialGradient', { id: id + 's', gradientUnits: 'userSpaceOnUse', cx: R * 0.45, cy: 0, r: R * 1.6 }, defs);
+    svgEl(ns, 'stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': 0.14 }, sh);
+    svgEl(ns, 'stop', { offset: 0.4, 'stop-color': '#fff', 'stop-opacity': 0 }, sh);
+    svgEl(ns, 'stop', { offset: 0.8, 'stop-color': '#000', 'stop-opacity': 0.55 }, sh);
+    const clip = svgEl(ns, 'clipPath', { id: id + 'c' }, defs); svgEl(ns, 'circle', { r: R }, clip);
+    const g = svgEl(ns, 'g', {});
+    if (this.kind !== 'dwarf') svgEl(ns, 'circle', { r: R * 1.12, fill: `url(#${id}a)` }, g);
+    const t = svgEl(ns, 'g', { 'clip-path': `url(#${id}c)` }, g);
+    if (this.kind === 'gas') {
+      svgEl(ns, 'rect', { x: -R, y: -R, width: 2 * R, height: 2 * R, fill: B.bands[0] }, t);
+      let y = -R; while (y < R) { const h = R * rng.float(0.06, 0.22); svgEl(ns, 'path', { d: `M${-R} ${y.toFixed(0)} Q0 ${(y + h * rng.float(-0.4, 0.4)).toFixed(0)} ${R} ${y.toFixed(0)} L${R} ${(y + h).toFixed(0)} L${-R} ${(y + h).toFixed(0)}Z`, fill: rng.pick(B.bands) }, t); y += h; }
+      if (rng.next() < 0.7) svgEl(ns, 'ellipse', { cx: R * rng.float(-0.4, 0.4), cy: R * rng.float(-0.5, 0.5), rx: R * 0.16, ry: R * 0.08, fill: shade(B.bands[2], -0.2) }, t);
+    } else {
+      svgEl(ns, 'circle', { r: R, fill: B.base }, t);
+      for (let i = rng.int(5, 9); i > 0; i--) {
+        const a = rng.float(0, TAU), dd = Math.sqrt(rng.next()) * R * 0.85, cx = Math.cos(a) * dd, cy = Math.sin(a) * dd, r = rng.float(0.18, 0.48) * R;
+        svgEl(ns, 'path', { d: blob(cx, cy, r, 0.55, rng.float(0, 99)), fill: B.land, stroke: B.shore, 'stroke-width': R * 0.012, 'stroke-linejoin': 'round' }, t);
+        for (let k = rng.int(1, 3); k > 0; k--) {
+          const hx = cx + rng.float(-0.35, 0.35) * r, hy = cy + rng.float(-0.35, 0.35) * r, hr = r * rng.float(0.28, 0.5);
+          svgEl(ns, 'path', { d: blob(hx, hy, hr, 0.6, rng.float(0, 99)), fill: B.high }, t);
+          svgEl(ns, 'path', { d: blob(hx, hy, hr * rng.float(0.3, 0.5), 0.7, rng.float(0, 99)), fill: B.peak }, t);
+        }
+      }
+      if (B.lake) for (let i = rng.int(3, 7); i > 0; i--) { const a = rng.float(0, TAU), dd = Math.sqrt(rng.next()) * R * 0.8; svgEl(ns, 'path', { d: blob(Math.cos(a) * dd, Math.sin(a) * dd, rng.float(0.05, 0.16) * R, 0.6, rng.float(0, 99)), fill: B.lake, stroke: B.lakeEdge, 'stroke-width': R * 0.008 }, t); }
+      if (B.crater) for (let i = rng.int(8, 16); i > 0; i--) { const a = rng.float(0, TAU), dd = Math.sqrt(rng.next()) * R * 0.9, r = rng.float(0.02, 0.07) * R; svgEl(ns, 'circle', { cx: Math.cos(a) * dd, cy: Math.sin(a) * dd, r, fill: B.crater, stroke: shade(B.land, 0.25), 'stroke-width': r * 0.25 }, t); }
+      if (B.cap) for (const sy of [-1, 1]) svgEl(ns, 'path', { d: blob(0, sy * R, R * 0.36, 0.5, rng.float(0, 99)), fill: B.cap }, t);
+    }
+    const lit = svgEl(ns, 'g', {}, g);                    // rotated each frame so the lit side faces the star
+    svgEl(ns, 'circle', { r: R, fill: `url(#${id}s)` }, lit);
+    svgEl(ns, 'circle', { r: R * 0.994, fill: 'none', stroke: 'rgba(0,0,0,.45)', 'stroke-width': R * 0.012 }, g);
+    return { root: g, lit };
+  }
+}
+class Moon extends Planet {}
+
+const ORE_TYPES = [['iron', 0.6], ['ice', 0.3], ['plat', 0.1]];
+class Asteroid extends Mineable(RailBody) {
+  constructor(rng, orbit, path, type) {
+    const baseR = rng.next() < 0.08 ? rng.float(0.18, 0.35) : rng.float(0.02, 0.15);   // km
+    super(1, baseR, orbit);
+    this.baseR = baseR; this.path = path; this.spin = rng.float(-0.4, 0.4); this.angle = rng.float(0, TAU); this.seed = rng.int(1, 1e9);
+    if (!type) { let roll = rng.next(); type = 'iron'; for (const [t, p] of ORE_TYPES) { if (roll < p) { type = t; break; } roll -= p; } }
+    this.type = type; this.composition = { [type]: 1 };
+    this.maxOre = Math.round(baseR * 1000 * (type === 'plat' ? 0.6 : 1.5)); this.oreLeft = this.maxOre;
+    this.name = CFG.ORE_NAMES[type] + ' rock ' + path.split('A').pop();
+    this.sprite = null; this.updateShape();
+  }
+  get scale() { return 0.45 + 0.55 * Math.sqrt(Math.max(0, this.oreLeft) / this.maxOre); }
+  updateShape() { this.radius = this.baseR * 0.9 * this.scale; this.mass = 2.5e9 * 4 / 3 * Math.PI * this.radius ** 3; this.inertia = 0.4 * this.mass * this.radius ** 2; }
+  update(t) { super.update(t); this.angle = this.spin * t; }
+  onMined(world) { this.updateShape(); if (this.oreLeft <= 0.01) { this.alive = false; world.fx.burst(this.pos.x, this.pos.y, this.vel.x, this.vel.y, 26, [CFG.ORE_COLORS[this.type], '#7a6a5a', '#ffe27a'], 0.05, 1.4, 4 * U); } }
+  restitution() { return 0.3; }
+  getSprite() {
+    if (this.sprite) return this.sprite;
+    const rng = new RNG(this.seed), S = clamp(Math.ceil(this.baseR * 2 / 0.0015), 12, 96);
+    const cv = document.createElement('canvas'); cv.width = cv.height = S;
+    const c = cv.getContext('2d'), img = c.createImageData(S, S), d = img.data;
+    const harm = [2, 3, 5, 7].map(k => ({ k, a: rng.float(0.03, 0.16) / Math.sqrt(k / 2), p: rng.float(0, TAU) })), norm = 1 / (1 + harm.reduce((s, h) => s + h.a, 0));
+    const base = hexRgb(CFG.ORE_COLORS[this.type]), seed = rng.int(1, 1e6);
+    const craters = Array.from({ length: rng.int(2, 5) }, () => ({ x: rng.float(-0.5, 0.5), y: rng.float(-0.5, 0.5), r: rng.float(0.12, 0.28) }));
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const dx = (x + 0.5 - S / 2) / (S / 2 - 1), dy = (y + 0.5 - S / 2) / (S / 2 - 1), r = Math.hypot(dx, dy), th = Math.atan2(dy, dx);
+      let edge = 1; for (const h of harm) edge += h.a * Math.sin(h.k * th + h.p); edge *= norm;
+      if (r > edge) continue;
+      let k = 0.78 + 0.32 * (-(dx * 0.6 + dy * 0.7));
+      for (const cr of craters) { const cd = Math.hypot(dx - cr.x, dy - cr.y); if (cd < cr.r) k *= cd < cr.r * 0.75 ? 0.72 : 1.15; }
+      if (r > edge - 0.14) k *= 0.62;
+      k *= 0.9 + hash2(x, y, seed) * 0.2;
+      let col = this.type === 'ice' ? base : [lerp(base[0], 110, 0.35), lerp(base[1], 104, 0.35), lerp(base[2], 100, 0.35)];
+      if (this.type === 'plat' && hash2(x, y, seed + 7) > 0.88) { col = [255, 236, 120]; k = 1.1; }
+      const i = (y * S + x) * 4; d[i] = clamp(col[0] * k, 0, 255); d[i + 1] = clamp(col[1] * k, 0, 255); d[i + 2] = clamp(col[2] * k, 0, 255); d[i + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+    return (this.sprite = cv);
+  }
+}
+/** A clump of asteroids sharing one semi-major axis, so they orbit together forever. */
+class Field {
+  constructor(parent, path, a, phase, spread, mu) { this.parent = parent; this.path = path; this.a = a; this.spread = spread; this.rocks = []; this.orbit = new Orbit(parent, a, 0, 0, phase, 0, mu); this.pos = { x: 0, y: 0 }; this.active = false; }
+  updateCenter(t) { const s = this.orbit.rel(t), p = this.parent.pos; this.pos.x = p.x + s.x; this.pos.y = p.y + s.y; }
+  update(t) { for (const r of this.rocks) if (r.alive) r.update(t); }
+  get reach() { return this.spread * 3 + 2; }
+}
+
+class Assembly extends Body {
+  constructor() {
+    super(1);
+    this.grid = new Map(); this.list = [];
+    this.thrusters = []; this.gyros = []; this.miners = []; this.storage = []; this.passengers = new Set();
+    this.com = { x: 0, y: 0 }; this.spec = null; this.dirty = true;
+    this.assist = true; this.landed = false; this.dead = false; this.parked = null; this.restT = 0;
+    this.contactPlanet = null; this.laserOn = false; this.beams = []; this.lastImpact = 0;
+    this.cruiseMode = false; this.inWell = true; this.gMag = 0; this.thrusting = false; this.chemFiring = false;
+    this.friction = 0.7; this.name = 'Derelict';
+  }
+  static key(x, y) { return x + ',' + y; }
+  at(x, y) { return this.grid.get(Assembly.key(x, y)); }
+  add(m) { this.grid.set(Assembly.key(m.gx, m.gy), m); this.dirty = true; return m; }
+  remove(m) { this.grid.delete(Assembly.key(m.gx, m.gy)); this.dirty = true; }
+  get cockpit() { return this.list.find(m => m.has('station')); }
+  get hasHelm() { return !!this.cockpit; }
+  get boundR() { return this.spec ? this.spec.boundR : CELL; }
+  get invMass() { return this.parked ? 0 : super.invMass; }
+  get invInertia() { return this.parked ? 0 : super.invInertia; }
+  walkable(x, y) { const m = this.at(Math.round(x), Math.round(y)); return !!m && m.stats.walkable; }
+  targetName() { return this.hasHelm ? this.name : `Derelict (${this.list.length} part${this.list.length > 1 ? 's' : ''})`; }
+  components() {
+    const seen = new Set(), out = [];
+    for (const start of this.grid.values()) {
+      if (seen.has(start)) continue;
+      const comp = [], q = [start]; seen.add(start);
+      while (q.length) { const m = q.pop(); comp.push(m); for (const d of DIR4) { const n = this.at(m.gx + d.x, m.gy + d.y); if (n && !seen.has(n)) { seen.add(n); q.push(n); } } }
+      out.push(comp);
+    }
+    return out;
+  }
+  refresh() {
+    this.list = [...this.grid.values()];
+    this.thrusters = this.list.filter(m => m.has('thrust')); this.gyros = this.list.filter(m => m.has('torque'));
+    this.miners = this.list.filter(m => m.has('miner')); this.storage = this.list.filter(m => m.has('storage'));
+    const s = { fuelCap: 0, oreCap: 0, gear: 0, hpMax: 0, count: this.list.length, chem: [0, 0, 0, 0], cruise: [0, 0, 0, 0], gyroTorque: 0, jumpRating: 0, boundR: CELL, bottom: CELL / 2, angAccel: 0 };
+    for (const m of this.list) {
+      const st = m.stats;
+      s.fuelCap += st.fuelCap || 0; s.oreCap += st.oreCap || 0; s.gear += st.gearBonus || 0; s.hpMax += st.hp; s.jumpRating += st.jumpRating || 0;
+      if (m.has('thrust')) (st.cruise ? s.cruise : s.chem)[m.rot] += st.thrust;
+      if (m.has('torque')) s.gyroTorque += st.torque;
+    }
+    const best = arr => { let bi = 0; for (let i = 1; i < 4; i++) if (arr[i] > arr[bi]) bi = i; return { x: -DIR4[bi].x, y: -DIR4[bi].y, thrust: arr[bi] }; };
+    s.axis = best(s.chem); s.cruiseAxis = best(s.cruise);
+    s.safeLand = CFG.SAFE_LAND + s.gear;
+    this.spec = s; this.dirty = false;
+    if (!this.list.length) { this.alive = false; return; }
+    this.updateMassProps();
+  }
+  updateMassProps() {
+    let M = 0, cx = 0, cy = 0;
+    for (const m of this.list) { const mm = m.mass; M += mm; cx += m.gx * mm; cy += m.gy * mm; }
+    for (const p of this.passengers) { M += p.mass; cx += p.x * p.mass; cy += p.y * p.mass; }
+    if (M <= 0) return;
+    cx /= M; cy /= M;
+    const d = V.rot((cx - this.com.x) * CELL, (cy - this.com.y) * CELL, this.angle);
+    this.pos.x += d.x; this.pos.y += d.y;
+    this.vel.x += -this.angVel * d.y; this.vel.y += this.angVel * d.x;
+    this.com.x = cx; this.com.y = cy; this.mass = M;
+    if (this.parked && (d.x || d.y)) this.repark();
+    let I = 0, bound = 0, bottom = 0, rcsTau = 0;
+    for (const m of this.list) {
+      const dx = (m.gx - cx) * CELL, dy = (m.gy - cy) * CELL;
+      I += m.mass * (dx * dx + dy * dy + CELL * CELL / 6);
+      bound = Math.max(bound, Math.hypot(dx, dy)); bottom = Math.max(bottom, dy);
+      if (m.has('thrust') && m.stats.rcs) { const f = m.force; rcsTau += Math.abs(dx * f.y - dy * f.x) * m.stats.thrust * 1e-3; }
+    }
+    this.inertia = I;
+    const s = this.spec; s.boundR = bound + CELL; s.bottom = bottom + CELL / 2;
+    s.angAccel = (s.gyroTorque * 1e-6 + rcsTau) / I;
+  }
+  local(m) { return { x: (m.gx - this.com.x) * CELL, y: (m.gy - this.com.y) * CELL }; }
+  gridToWorld(gx, gy) { const r = V.rot((gx - this.com.x) * CELL, (gy - this.com.y) * CELL, this.angle); return { x: this.pos.x + r.x, y: this.pos.y + r.y }; }
+  worldOf(m) { return this.gridToWorld(m.gx, m.gy); }
+  circles() { const out = []; for (const m of this.list) { const w = this.worldOf(m); out.push({ x: w.x, y: w.y, r: CELL * 0.45, part: m }); } return out; }
+  get fuel() { let f = 0; for (const m of this.storage) f += m.fuel; return f; }
+  oreTotals() { const t = { iron: 0, ice: 0, plat: 0 }; for (const m of this.storage) for (const k in t) t[k] += m.ore[k]; return t; }
+  get oreTotal() { let t = 0; for (const m of this.storage) t += m.oreTotal; return t; }
+  get hp() { let h = 0; for (const m of this.list) h += m.hp; return h; }
+  get jumpRange() { return this.spec.jumpRating / this.mass; }
+  /** Remaining Δv (km/s) along the active push axis, from the fuel actually on board. */
+  get deltaV() {
+    const ax = this.activeAxis(), on = this.thrusters.filter(t => t.force.x === ax.x && t.force.y === ax.y && !!t.stats.cruise === (ax === this.spec.cruiseAxis));
+    const F = on.reduce((a, t) => a + t.stats.thrust, 0), burn = on.reduce((a, t) => a + t.stats.thrust * t.stats.burn, 0);
+    return burn > 0 ? F * 1e-3 / this.mass * this.fuel / burn : 0;
+  }
+  drainFuel(amt) { const total = this.fuel; if (total <= 0 || amt <= 0) return; const k = Math.min(1, amt / total); for (const m of this.storage) m.fuel -= m.fuel * k; }
+  addFuel(amt) { for (const m of this.storage) { const put = Math.min(amt, (m.stats.fuelCap || 0) - m.fuel); if (put > 0) { m.fuel += put; amt -= put; } } return amt; }
+  addOre(type, amt) { let added = 0; for (const m of this.storage) { const free = (m.stats.oreCap || 0) - m.oreTotal; if (free <= 0) continue; const put = Math.min(free, amt - added); m.ore[type] += put; added += put; if (added >= amt) break; } return added; }
+  takeOre(type) { let n = 0; for (const m of this.storage) { n += m.ore[type]; m.ore[type] = 0; } return n; }
+  redistribute(fuel, ore) { for (const m of this.storage) { m.fuel = 0; m.ore = { iron: 0, ice: 0, plat: 0 }; } const lost = { fuel: this.addFuel(fuel) }; for (const k in ore) lost[k] = ore[k] - this.addOre(k, ore[k]); return lost; }
+
+  // ---- parking: a resting assembly rides its planet exactly (stable under any time warp)
+  park(body) { this.parkBody = body; this.repark(true); this.vel.x = body.vel.x; this.vel.y = body.vel.y; this.angVel = 0; }
+  repark(force) { const b = force ? this.parkBody : this.parked && this.parked.body; if (!b) return; const dx = this.pos.x - b.pos.x, dy = this.pos.y - b.pos.y, a = Math.atan2(dy, dx); this.parked = { body: b, ang: a, r: Math.hypot(dx, dy), rot: this.angle - a }; }
+  syncPark() { const p = this.parked, b = p.body; this.pos.x = b.pos.x + Math.cos(p.ang) * p.r; this.pos.y = b.pos.y + Math.sin(p.ang) * p.r; this.vel.x = b.vel.x; this.vel.y = b.vel.y; this.angle = p.ang + p.rot; this.angVel = 0; }
+  unpark() { if (this.parked) { const b = this.parked.body; this.vel.x = b.vel.x; this.vel.y = b.vel.y; } this.parked = null; this.restT = 0; }
+
+  /**
+   * Thruster allocation. L = desired local push (|L|≤1), Q = rotation (-1..1).
+   * Cruise mode: only cruise drives (outside wells) + RCS. Normal: chemical engines.
+   */
+  allocate(L, Q) {
+    const fuelOK = this.fuel > 0.01;
+    let maxTau = 1e-9;
+    const allowed = t => t.stats.cruise ? (this.cruiseMode && !this.inWell) : (!this.cruiseMode || this.inWell || t.stats.rcs);
+    for (const t of this.thrusters) { const lp = this.local(t), f = t.force; t._tau = (lp.x * f.y - lp.y * f.x) * t.stats.thrust; if (allowed(t)) maxTau = Math.max(maxTau, Math.abs(t._tau)); }
+    for (const t of this.thrusters) {
+      if (!fuelOK || !allowed(t)) { t.throttle = 0; continue; }
+      const f = t.force, lin = f.x * L.x + f.y * L.y, tn = t._tau / maxTau;
+      t.throttle = t.stats.rcs ? clamp(lin + Q * tn * 1.5, 0, 1) : (lin > 0.02 ? clamp(lin + Q * tn * lin, 0, 1) : 0);
+      if (t.throttle < 0.02) t.throttle = 0;   // dead-band: tiny corrections never unpark a resting ship
+    }
+    for (const g of this.gyros) g.throttle = clamp(Q, -1, 1);
+  }
+  rateCmd(rate) { const a = Math.max(0.3, this.spec.angAccel); return clamp((rate - this.angVel) * 4 / a, -1, 1); }
+  activeAxis() { return this.cruiseMode && !this.inWell && this.spec.cruiseAxis.thrust ? this.spec.cruiseAxis : this.spec.axis; }
+
+  preStep(dt, world) {
+    if (this.dirty) this.refresh();
+    if (!this.alive) return;
+    if (this.parked) this.syncPark();             // follow the planet first, then let the CoM shift
+    this.updateMassProps();
+    this.thrusting = this.thrusters.some(t => t.throttle > 0.02);
+    this.chemFiring = this.thrusters.some(t => t.throttle > 0.02 && !t.stats.cruise);
+    if (this.parked) { if (this.thrusting) this.unpark(); else return; }
+    this.contactPlanet = null;
+    let burn = 0;
+    const warped = world.warp > 1, fxOK = world.warp <= 10;
+    for (const t of this.thrusters) {
+      if (t.throttle <= 0) continue;
+      const F = t.stats.thrust * 1e-3 * t.throttle, fw = V.rot(t.force.x * F, t.force.y * F, this.angle), lp = this.local(t), r = V.rot(lp.x, lp.y, this.angle);
+      if (warped) this.applyForce(fw.x, fw.y); else this.applyForceAt(fw.x, fw.y, r.x, r.y);
+      burn += t.stats.thrust * t.throttle * t.stats.burn * dt;
+      if (fxOK && Math.random() < t.throttle * (t.stats.rcs ? 0.35 : 0.9)) {
+        const e = t.exhaust, w = this.gridToWorld(t.gx + e.x * 0.55, t.gy + e.y * 0.55), dw = V.rot(e.x, e.y, this.angle), sp = (70 + Math.random() * 60) * U, j = (Math.random() - 0.5) * 30 * U;
+        world.fx.add(w.x, w.y, this.vel.x + dw.x * sp - dw.y * j, this.vel.y + dw.y * sp + dw.x * j, 0.25 + Math.random() * 0.35 * t.stats.nozzle, t.stats.cruise ? 'cx' : 'ex', (2.2 * t.stats.nozzle + 1) * U, 1);
+      }
+    }
+    if (warped) this.angVel = 0;                  // attitude is held kinematically under warp
+    else for (const g of this.gyros) this.torque += g.stats.torque * 1e-6 * g.throttle;
+    this.drainFuel(burn);
+  }
+  integrate(dt) { if (!this.parked) super.integrate(dt); }
+  postStep(dt, world) {
+    this.beams.length = 0;
+    for (const m of this.miners) {
+      m.firing = this.laserOn && this.fuel > 0.01;
+      if (!m.firing) continue;
+      const o = this.gridToWorld(m.gx + m.aim.x * 0.5, m.gy + m.aim.y * 0.5), d = V.rot(m.aim.x, m.aim.y, this.angle);
+      const hit = world.raycast(o, d, m.stats.laserRange, this);
+      const len = hit ? hit.t : m.stats.laserRange, ex = o.x + d.x * len, ey = o.y + d.y * len;
+      this.beams.push({ x1: o.x, y1: o.y, x2: ex, y2: ey, hit: !!hit });
+      this.drainFuel(0.25 * dt);
+      if (!hit) continue;
+      const res = hit.body.laserHit(m.stats.laserRate * dt, hit, world);
+      if (res && res.amount > 0) {
+        const stored = this.addOre(res.type, res.amount);
+        if (stored < res.amount - 1e-6) this.cargoFull = true;
+        world.events.emit('ore:mined', { by: this, from: hit.body, type: res.type, amount: stored });
+        if (Math.random() < 0.7) world.fx.add(ex, ey, hit.body.vel.x + (Math.random() - 0.5) * 0.05, hit.body.vel.y + (Math.random() - 0.5) * 0.05, 0.4, Math.random() < 0.5 ? '#ffe27a' : CFG.ORE_COLORS[res.type], 2.5 * U);
+      }
+    }
+  }
+  /** Lasering a wreck cuts its parts apart and yields scrap iron. */
+  laserHit(amount, hit) { if (!hit.part) return null; hit.part.hp -= amount * 4; return { type: 'iron', amount: amount * 0.5 }; }
+  restitution(impact, other) { return impact > this.safeFor(other) ? 0.35 : 0; }
+  safeFor(other) { return other instanceof Planet ? this.spec.safeLand : CFG.SAFE_BUMP; }
+  onContact(other, c, impact) {
+    if (other instanceof Star) { for (const m of this.list) m.hp = 0; return; }
+    if (other instanceof Planet) this.contactPlanet = other;
+    const safe = this.safeFor(other);
+    if (impact > safe && c.part) {
+      const dmg = (impact - safe) / U * 1.5;
+      c.part.hp -= dmg;
+      for (const d of DIR4) { const n = this.at(c.part.gx + d.x, c.part.gy + d.y); if (n) n.hp -= dmg * 0.35; }
+      this.lastImpact = Math.max(this.lastImpact, impact);
+    }
+  }
+  afterStep(dt, world) {
+    const P = this.contactPlanet;
+    if (this.parked) this.landed = true;
+    else if (P) {
+      const slow = Math.hypot(this.vel.x - P.vel.x, this.vel.y - P.vel.y) < 0.003 && Math.abs(this.angVel) < 0.5;
+      this.landed = slow;
+      if (slow && !this.thrusting) { this.restT += dt; if (this.restT > 0.4) this.park(P); } else this.restT = 0;
+    } else { this.landed = false; this.restT = 0; }
+    const dead = this.list.filter(m => m.hp <= 0);
+    if (dead.length) {
+      for (const m of dead) {
+        const w = this.worldOf(m);
+        world.fx.burst(w.x, w.y, this.vel.x, this.vel.y, 22, ['#ffcc1a', '#ff5a1f', '#444', m.stats.color], 0.06, 1.1, 3.5 * U);
+        this.remove(m); world.events.emit('module:destroyed', { assembly: this, module: m });
+        if (m.has('station')) this.dead = true;
+      }
+      this.split(world);
+    }
+  }
+  split(world) {
+    const comps = this.components();
+    if (comps.length <= 1) { this.refresh(); return []; }
+    const massOf = c => c.reduce((a, m) => a + m.mass, 0);
+    let keep = comps.findIndex(c => c.some(m => m.has('station')));
+    if (keep < 0) keep = comps.reduce((bi, c, i) => massOf(c) > massOf(comps[bi]) ? i : bi, 0);
+    if (this.parked) this.unpark();
+    const pieces = [], origin = this.gridToWorld(0, 0);
+    for (let i = 0; i < comps.length; i++) {
+      if (i === keep) continue;
+      const a = new Assembly(); a.angle = this.angle; a.angVel = this.angVel; a.assist = false; a.pos = { ...origin }; a.com = { x: 0, y: 0 };
+      for (const m of comps[i]) { this.grid.delete(Assembly.key(m.gx, m.gy)); m.throttle = 0; a.add(m); }
+      a.vel = { ...this.vel }; a.refresh();
+      a.vel = this.velAt(a.pos.x - this.pos.x, a.pos.y - this.pos.y);
+      pieces.push(a); world.add(a);
+    }
+    this.dirty = true; this.refresh();
+    world.events.emit('assembly:split', { from: this, pieces });
+    return pieces;
+  }
+  detach(m, world, push = 0.003) {
+    if (this.parked) this.unpark();
+    const w = this.worldOf(m), r = { x: w.x - this.pos.x, y: w.y - this.pos.y }, v = this.velAt(r.x, r.y), rl = Math.hypot(r.x, r.y) || 1;
+    this.remove(m); m.throttle = 0;
+    const a = new Assembly(); a.angle = this.angle; a.angVel = this.angVel; a.assist = false; a.com = { x: m.gx, y: m.gy }; a.pos = { ...w }; a.add(m); a.refresh();
+    a.vel = { x: v.x + r.x / rl * push, y: v.y + r.y / rl * push };
+    this.applyImpulse(-r.x / rl * push * a.mass, -r.y / rl * push * a.mass, r.x, r.y);
+    world.add(a);
+    world.events.emit('module:removed', { assembly: this, module: m, into: a });
+    this.split(world);
+    return a;
+  }
+  serialize() { return this.list.map(m => m.serialize()).join(';'); }
+  static fromString(str, keepHelmOnly = true) {
+    const s = new Assembly();
+    for (const row of (str || '').split(';')) {
+      if (!row) continue;
+      const [k, x, y, r, f, h, oi, oc, op] = row.split(','), C = MODS[k]; if (!C) continue;
+      const m = new C(+x, +y, +r || 0);
+      m.fuel = Math.min(+f || 0, m.stats.fuelCap || 0); m.hp = clamp(+h || m.stats.hp, 1, m.stats.hp);
+      m.ore = { iron: +oi || 0, ice: +oc || 0, plat: +op || 0 };
+      s.add(m);
+    }
+    if (keepHelmOnly && ![...s.grid.values()].some(m => m.has('station'))) return Assembly.starter();
+    s.refresh();
+    if (!s.list.length) return keepHelmOnly ? Assembly.starter() : s;
+    if (keepHelmOnly && s.components().length > 1) { const kc = s.components().find(c => c.some(m => m.has('station'))); for (const m of s.list) if (!kc.includes(m)) s.remove(m); s.refresh(); }
+    return s;
+  }
+  static starter() {
+    const s = new Assembly(), put = (C, x, y, r = 0) => s.add(new C(x, y, r));
+    put(MiningLaser, 0, -3); put(Cockpit, 0, -2);
+    put(RCSThruster, -1, -1, 1); put(Hull, 0, -1); put(RCSThruster, 1, -1, 3);
+    put(CargoBay, -1, 0); put(Hull, 0, 0); put(CargoBay, 1, 0);
+    put(FuelTank, -1, 1); put(Gyroscope, 0, 1); put(FuelTank, 1, 1);
+    put(MainEngine, -1, 2); put(TankEngine, 0, 2); put(MainEngine, 1, 2);
+    put(LandingGear, -2, 2); put(LandingGear, 2, 2);
+    s.refresh(); s.addFuel(1e9);
+    return s;
+  }
+}
+
+class Crew extends Body {
+  constructor() { super(CFG.CREW_MASS); this.x = 0; this.y = 0; this.face = -Math.PI / 2; this.walk = 0; this.host = null; }
+  board(a, gx, gy) { if (this.host) this.host.passengers.delete(this); this.host = a; a.passengers.add(this); if (gx != null) { this.x = gx; this.y = gy; } }
+  placeAt(m) { this.x = m.gx; this.y = m.gy + 0.15; }
+  free(a, x, y) { const r = CFG.CREW_R; return a.walkable(x - r, y - r) && a.walkable(x + r, y - r) && a.walkable(x - r, y + r) && a.walkable(x + r, y + r); }
+  update(dt, mv) {
+    const a = this.host; if (!a) return;
+    if (!this.free(a, this.x, this.y)) { const cell = a.list.find(m => m.stats.walkable); if (cell) this.placeAt(cell); }
+    const sp = CFG.CREW_SPEED * dt, nx = this.x + mv.x * sp, ny = this.y + mv.y * sp;
+    if (this.free(a, nx, this.y)) this.x = nx;
+    if (this.free(a, this.x, ny)) this.y = ny;
+    const m = Math.hypot(mv.x, mv.y);
+    if (m > 0.1) { this.face = Math.atan2(mv.y, mv.x); this.walk += dt * 10 * m; } else this.walk = 0;
+    const w = a.gridToWorld(this.x, this.y); this.pos = w; this.vel = a.velAt(w.x - a.pos.x, w.y - a.pos.y); this.system = a.system;
+  }
+  cell() { return this.host ? this.host.at(Math.round(this.x), Math.round(this.y)) : null; }
+}
+
+/** A colony anchored to a planet's surface. Also an autopilot target (isPad). */
+class Colony {
+  constructor(planet, rng, path, home) {
+    this.planet = planet; this.path = path; this.localAngle = rng.float(0, TAU);
+    this.name = makeName(rng, 2) + rng.pick([' Landing', ' Colony', ' Station', ' Reach', ' Hold']);
+    this.progress = 0; this.level = 0; this.alive = true; this.isPad = true; this.radius = 0;
+    if (!home) this.progress = CFG.COLONY_LEVELS[rng.int(0, 3)];
+    this.mult = home ? { iron: 1, ice: 1, plat: 1 } : { iron: +rng.float(0.6, 1.7).toFixed(2), ice: +rng.float(0.6, 1.7).toFixed(2), plat: +rng.float(0.7, 1.5).toFixed(2) };
+    this.lots = []; let left = -80, right = 80;
+    for (let i = 0; i < 18; i++) {
+      const w = rng.float(26, 58), side = i % 2 ? 1 : -1, x = side > 0 ? right + w / 2 : left - w / 2;
+      if (side > 0) right += w + rng.float(6, 18); else left -= w + rng.float(6, 18);
+      this.lots.push({ x, w, h: rng.float(18, 54), kind: rng.pick(['block', 'block', 'dome', 'tower', 'tank']), col: rng.pick(['#c9c2b0', '#9fb3c6', '#d6a35b', '#b8bfc9', '#8fa58a', '#c98b6b']) });
+    }
+    this.deliver(0);
+  }
+  get boundR() { return 0.1; }
+  get angle() { return this.localAngle; }
+  get normal() { return { x: Math.cos(this.angle), y: Math.sin(this.angle) }; }
+  get padPos() { const n = this.normal, P = this.planet.pos, R = this.planet.radius; return { x: P.x + n.x * R, y: P.y + n.y * R }; }
+  get pos() { return this.padPos; }
+  get vel() { return this.planet.vel; }
+  targetName() { return this.name; }
+  isNear(p) { return V.dist(p, this.padPos) < 0.15; }
+  get buildings() { return Math.min(this.lots.length, 4 + this.level * 2); }
+  deliver(units) { this.progress += units; const L = CFG.COLONY_LEVELS; let up = false; while (this.level < L.length - 1 && this.progress >= L[this.level + 1]) { this.level++; up = true; } return up; }
+  resetLevel() { this.level = 0; this.deliver(0); }
+}
+
+class Particles {
+  constructor() { this.list = []; }
+  add(x, y, vx, vy, life, color, size, kind = 0) { if (this.list.length > 1600) this.list.shift(); this.list.push({ x, y, vx, vy, life, max: life, color, size, kind }); }
+  burst(x, y, vx, vy, n, colors, spd, life, size) { for (let i = 0; i < n; i++) { const a = Math.random() * TAU, s = spd * (0.3 + Math.random()); this.add(x, y, vx + Math.cos(a) * s, vy + Math.sin(a) * s, life * (0.5 + Math.random()), colors[i % colors.length], size); } }
+  update(dt) { const L = this.list; let j = 0; for (let i = 0; i < L.length; i++) { const p = L[i]; p.life -= dt; if (p.life <= 0) continue; p.x += p.vx * dt; p.y += p.vy * dt; L[j++] = p; } L.length = j; }
+}
+
+/* ===== 8. GALAXY + COORDINATES ======================================= */
+class Galaxy {
+  constructor(seed) {
+    this.seed = seed;
+    const rng = new RNG(seed ^ 0x9e3779b9), R = CFG.GALAXY_R, A = CFG.GALAXY_ARMS, r0 = R * 0.1, C = CFG.CHUNK_LY;
+    this.stars = []; this.byKey = new Map(); this.grid = new Map();
+    const counters = [0, 0, 0, 0, 0], letters = Object.keys(STAR_TYPES);
+    for (let i = 0; i < CFG.GALAXY_STARS; i++) {
+      let r, th; const roll = rng.next();
+      if (roll < 0.12) { r = Math.abs(rng.gauss()) * R * 0.1; th = rng.float(0, TAU); }
+      else if (roll < 0.82) { const arm = rng.int(0, A - 1), t = Math.pow(rng.next(), 0.85); r = r0 + (R - r0) * t; th = arm * TAU / A + Math.log(r / r0) * 1.6 + rng.gauss() * 0.16; r += rng.gauss() * R * 0.02; }
+      else { r = Math.sqrt(rng.next()) * R; th = rng.float(0, TAU); }
+      const x = Math.cos(th) * r, y = Math.sin(th) * r;
+      let pick = rng.next(), letter = 'M'; for (const L of letters) { pick -= STAR_TYPES[L].w; if (pick <= 0) { letter = L; break; } }
+      const sub = rng.int(0, 9), q = x >= 0 ? (y < 0 ? 1 : 4) : (y < 0 ? 2 : 3), id = String(++counters[q]).padStart(4, '0');
+      const T = STAR_TYPES[letter];
+      const s = { i, x, y, q, letter, cls: letter + sub, id, key: `Q${q}/${letter}${sub}-${id}`, seed: rng.int(1, 2 ** 31 - 2), lum: Math.pow(T.m, 3.5), col: T.col };
+      this.stars.push(s); this.byKey.set(s.key, s);
+      const ck = Math.floor(x / C) + ',' + Math.floor(y / C);
+      if (!this.grid.has(ck)) this.grid.set(ck, []); this.grid.get(ck).push(s);
+    }
+    const cands = this.stars.filter(s => s.letter === 'G' && s.q === 1 && Math.hypot(s.x, s.y) > R * 0.35 && Math.hypot(s.x, s.y) < R * 0.75 && this.nearest(s.x, s.y, 4).filter(n => n !== s && Galaxy.dist(n, s) < 14).length >= 3);
+    this.home = cands.length ? cands[Math.floor(rng.next() * cands.length)] : this.stars.find(s => s.letter === 'G') || this.stars[0];
+  }
+  static dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  /** k nearest stars to (x, y) ly, using the chunk grid. */
+  nearest(x, y, k) {
+    const C = CFG.CHUNK_LY, cx = Math.floor(x / C), cy = Math.floor(y / C), found = [];
+    for (let ring = 0; ring < 60; ring++) {
+      for (let i = -ring; i <= ring; i++) for (let j = -ring; j <= ring; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== ring) continue;
+        const l = this.grid.get((cx + i) + ',' + (cy + j)); if (l) for (const s of l) found.push({ s, d: Math.hypot(s.x - x, s.y - y) });
+      }
+      if (found.length >= k) { found.sort((a, b) => a.d - b.d); if (found[k - 1].d <= ring * C) break; }
+    }
+    found.sort((a, b) => a.d - b.d);
+    return found.slice(0, k).map(f => f.s);
+  }
+}
+
+/**
+ * Coord — the token language:
+ *   <Q1/G2-0417:0ly+151234567.8km|Q1/K5-0093:4ly+1120384756231.4km|Q2/M1-0211:6ly+…km>
+ * Each ref = quadrant/star + distance split into whole light years and leftover km,
+ * so no single number needs more than ~15 significant digits.
+ * Decoding trilaterates in the frame of the FIRST ref star.
+ */
+const Coord = {
+  refsFor(galaxy, sysRec, p) {
+    const gx = sysRec.x + p.x / LY, gy = sysRec.y + p.y / LY, cand = galaxy.nearest(gx, gy, 8);
+    const rel = s => ({ x: (s.x - sysRec.x) * LY, y: (s.y - sysRec.y) * LY });
+    const refs = [cand[0]];
+    for (const s of cand.slice(1)) {
+      if (refs.length === 3) break;
+      if (refs.length === 2) {   // reject nearly collinear triples
+        const a = rel(refs[0]), b = rel(refs[1]), c = rel(s), cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (Math.abs(cr) < 1e-3 * Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - a.x, c.y - a.y)) continue;
+      }
+      refs.push(s);
+    }
+    return refs.map(s => { const r = rel(s), d = Math.hypot(p.x - r.x, p.y - r.y), ly = Math.floor(d / LY); return { s, ly, km: d - ly * LY }; });
+  },
+  encode(galaxy, sysRec, p) { return '<' + this.refsFor(galaxy, sysRec, p).map(r => `${r.s.key}:${r.ly}ly+${r.km.toFixed(1)}km`).join('|') + '>'; },
+  parse(tok) {
+    const body = String(tok).trim().replace(/^</, '').replace(/>$/, '');
+    return body.split('|').map(part => { const m = part.match(/^(Q\d\/[A-Z]\d-\d{4}):(\d+)ly\+([\d.e+]+)km$/); if (!m) throw new Error('bad token part: ' + part); return { key: m[1], ly: +m[2], km: +m[3] }; });
+  },
+  /** → { star, pos } with pos in km relative to that (first) star. */
+  decode(galaxy, tok) {
+    const refs = this.parse(tok).map(r => ({ ...r, s: galaxy.byKey.get(r.key) }));
+    if (refs.length < 3 || refs.some(r => !r.s)) throw new Error('unknown star in token');
+    const s0 = refs[0].s, rr = refs.map(r => r.ly * LY + r.km);
+    const P = refs.slice(1).map(r => ({ x: (r.s.x - s0.x) * LY, y: (r.s.y - s0.y) * LY }));
+    // |X|² = r0²,  |X−Pi|² = ri²  ⇒  X·Pi = ((|Pi|−ri)(|Pi|+ri) + r0²) / 2   (factored to keep precision)
+    const c = P.map((p, i) => { const L = Math.hypot(p.x, p.y), ri = rr[i + 1]; return ((L - ri) * (L + ri) + rr[0] * rr[0]) / 2; });
+    const det = P[0].x * P[1].y - P[0].y * P[1].x;
+    const X = { x: (c[0] * P[1].y - c[1] * P[0].y) / det, y: (P[0].x * c[1] - P[1].x * c[0]) / det };
+    // Gauss–Newton polish on the true distances (hypot is precise even at 10¹³ km)
+    const pts = [{ x: 0, y: 0 }, ...P];
+    for (let it = 0; it < 3; it++) {
+      let a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < 3; i++) {
+        const dx = X.x - pts[i].x, dy = X.y - pts[i].y, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d, f = d - rr[i];
+        a11 += ux * ux; a12 += ux * uy; a22 += uy * uy; b1 += ux * f; b2 += uy * f;
+      }
+      const D = a11 * a22 - a12 * a12; if (Math.abs(D) < 1e-18) break;
+      X.x -= (a22 * b1 - a12 * b2) / D; X.y -= (a11 * b2 - a12 * b1) / D;
+    }
+    return { star: s0, pos: X };
+  },
+};
+
+/* ===== 9. SYSTEM GENERATION ========================================== */
+class StarSystem {
+  constructor(galaxy, rec) { this.galaxy = galaxy; this.rec = rec; this.key = rec.key; this.bodies = []; this.fields = []; this.colonies = []; this.byPath = new Map(); this.sources = []; }
+  add(b) { b.system = this; this.bodies.push(b); this.byPath.set(b.path, b); if (b.gravitySource) this.sources.push(b); return b; }
+  get star() { return this.bodies[0]; }
+  update(t) { for (const b of this.bodies) b.update(t); }
+  get extent() { let m = this.star.radius * 20; for (const b of this.bodies) if (b.orbit && b.orbit.parent === this.star) m = Math.max(m, b.orbit.a * (1 + b.orbit.e)); return m; }
+  find(path) { if (this.byPath.has(path)) return this.byPath.get(path); for (const f of this.fields) for (const r of f.rocks) if (r.path === path) return r; return this.colonies.find(c => c.path === path) || null; }
+}
+function generateSystem(galaxy, rec) {
+  const rng = new RNG(rec.seed), sys = new StarSystem(galaxy, rec), S = sys.add(new Star(rec)), mu = CFG.G * S.mass;
+  const home = rec === galaxy.home, frost = 2.7 * Math.sqrt(rec.lum) * AU;
+  let n = { O: rng.int(0, 3), B: rng.int(0, 4), A: rng.int(2, 6), F: rng.int(3, 8), G: rng.int(3, 9), K: rng.int(2, 8), M: rng.int(1, 6) }[rec.letter];
+  if (home) n = Math.max(n, 5);
+  let a = Math.max(S.radius * 8, AU * 0.32 * Math.sqrt(rec.lum) * rng.float(0.8, 1.3)), colonyWorld = null;
+  const homeA = AU * Math.sqrt(rec.lum), planets = [];
+  for (let i = 0; i < n; i++) {
+    const kind = a < frost ? (rng.next() < 0.78 ? 'rocky' : 'dwarf') : (rng.next() < 0.55 ? 'gas' : 'ice');
+    const radius = { rocky: rng.float(2000, 7200), dwarf: rng.float(500, 1800), gas: rng.float(20000, 70000), ice: rng.float(2500, 9000) }[kind];
+    const dens = { rocky: 5.2e9, dwarf: 3e9, gas: 1.2e9, ice: 2.2e9 }[kind];   // t/km³ (5.2e9 = 5.2 g/cm³)
+    const orbit = new Orbit(S, a, rng.float(0, 0.07), rng.float(0, TAU), rng.float(0, TAU), 0, mu);
+    planets.push(sys.add(new Planet({ mass: dens * 4 / 3 * Math.PI * radius ** 3, radius, orbit, name: `${rec.cls}-${rec.id} ${ROMAN[i]}`, kind, biome: rng.pick(BIOMES[kind]), path: 'P' + i, seed: rng.int(1, 1e6) })));
+    a *= rng.float(1.45, 1.95);
+  }
+  if (home) {   // a small, friendly rocky world near 1 AU for the starting colony
+    const best = planets.filter(p => p.orbit.a < frost).sort((x, y) => Math.abs(x.orbit.a - homeA) - Math.abs(y.orbit.a - homeA))[0] || planets[0];
+    best.kind = 'rocky'; best.biome = BIOMES.rocky[0]; best.composition = best.biome.comp; best.yieldRate = 0.45;
+    best.radius = rng.float(1300, 1700); best.mass = 0.0013 * best.radius ** 2 / CFG.G; best.inertia = 0.4 * best.mass * best.radius ** 2;
+    colonyWorld = best;
+  }
+  for (const p of planets) {   // moons, kept well inside each planet's Hill sphere
+    const count = { gas: rng.int(1, 5), rocky: rng.int(0, 2), ice: rng.int(0, 3), dwarf: 0 }[p.kind];
+    const hill = p.orbit.a * Math.cbrt(p.mass / (3 * S.mass));
+    let ma = p.radius * rng.float(5, 10);
+    for (let k = 0; k < count && ma < hill * 0.35; k++) {
+      const r = Math.min(p.radius * 0.45, rng.float(250, 2600)), kind = rng.next() < 0.6 ? 'dwarf' : 'ice';
+      sys.add(new Moon({ mass: 3e9 * 4 / 3 * Math.PI * r ** 3, radius: r, orbit: new Orbit(p, ma, rng.float(0, 0.03), rng.float(0, TAU), rng.float(0, TAU), 0, CFG.G * p.mass), name: `${p.name}-${String.fromCharCode(97 + k)}`, kind, biome: rng.pick(BIOMES[kind]), path: `${p.path}.M${k}`, seed: rng.int(1, 1e6) }));
+      ma *= rng.float(1.6, 2.4);
+    }
+  }
+  const addClumps = (parent, base, count, aR, spread, rocks, type) => {
+    const muP = CFG.G * parent.mass;
+    for (let c = 0; c < count; c++) {
+      const phase = c * TAU / count + rng.float(-0.3, 0.3), f = new Field(parent, `${base}.F${c}`, aR, phase, spread, muP);
+      for (let k = 0; k < rocks; k++) {
+        const w = rng.float(0, TAU), o = new Orbit(parent, aR, rng.float(0, spread / aR), w, phase - w + rng.float(-1, 1) * spread / aR, 0, muP);   // longitude ≈ w + M ≈ clump phase
+        const rock = new Asteroid(rng, o, `${f.path}.A${k}`, type && rng.next() < 0.7 ? type : null); rock.system = sys;
+        f.rocks.push(rock);
+      }
+      sys.fields.push(f);
+    }
+  };
+  if (colonyWorld) addClumps(colonyWorld, colonyWorld.path, 3, colonyWorld.radius * rng.float(1.15, 1.35), 0.6, 16);
+  for (const p of planets) if (p.kind === 'gas' && rng.next() < 0.35) addClumps(p, p.path, 2, p.radius * rng.float(1.6, 2.4), 1.2, 14, 'ice');
+  if (rng.next() < 0.6 && planets.length > 1) addClumps(S, 'B0', 3, Math.min(frost * 0.9, planets[planets.length - 1].orbit.a * 0.8), 1.5, 16, 'iron');
+  if (colonyWorld) sys.colonies.push(new Colony(colonyWorld, rng, colonyWorld.path + '.C0', true));
+  else if (rng.next() < 0.22) {
+    const cands = sys.bodies.filter(b => b instanceof Planet && b.kind !== 'gas' && b.radius < 4500);
+    if (cands.length) { const w = rng.pick(cands); sys.colonies.push(new Colony(w, rng, w.path + '.C0', false)); }
+  }
+  return sys;
+}
+
+/* ===== 10. WORLD (simulation of the current system) ================== */
+class World {
+  constructor(galaxy, events) { this.galaxy = galaxy; this.events = events; this.time = 0; this.free = []; this.fx = new Particles(); this.system = null; this.warp = 1; this.activeRocks = []; }
+  loadSystem(rec) { this.system = generateSystem(this.galaxy, rec); this.free = []; this.fx.list.length = 0; this.system.update(this.time); this.activeRocks = []; this.events.emit('system:loaded', { system: this.system }); }
+  add(b) { b.system = this.system; if (!this.free.includes(b)) this.free.push(b); return b; }
+  gravityAt(p) { let ax = 0, ay = 0; for (const s of this.system.sources) { const dx = s.pos.x - p.x, dy = s.pos.y - p.y, d2 = Math.max(dx * dx + dy * dy, (s.radius * 0.9) ** 2), d = Math.sqrt(d2), a = CFG.G * s.mass / d2; ax += dx / d * a; ay += dy / d * a; } return { x: ax, y: ay }; }
+  /** Deepest body whose sphere of influence contains p (moon > planet > star). */
+  dominant(p) {
+    let best = this.system.star, depth = 0;
+    for (const b of this.system.bodies) {
+      if (!(b instanceof Planet) || V.dist(p, b.pos) > b.soi) continue;
+      const d = b instanceof Moon ? 2 : 1;
+      if (d > depth) { best = b; depth = d; }
+    }
+    return best;
+  }
+  nearestSurface(p, exclude) {
+    let best = null, bd = Infinity;
+    for (const b of this.system.bodies) { const d = V.dist(p, b.pos) - b.radius; if (d < bd) { bd = d; best = b; } }
+    for (const r of this.activeRocks) { if (!r.alive) continue; const d = V.dist(p, r.pos) - r.radius; if (d < bd) { bd = d; best = r; } }
+    for (const f of this.free) { if (f === exclude) continue; const d = V.dist(p, f.pos) - f.boundR; if (d < bd) { bd = d; best = f; } }
+    return { body: best, d: bd };
+  }
+  raycast(o, d, range, exclude) {
+    let best = null;
+    const test = (b, circles) => {
+      for (const c of circles) {
+        const ox = c.x - o.x, oy = c.y - o.y, tca = ox * d.x + oy * d.y;
+        if (tca < -c.r) continue;
+        const d2 = ox * ox + oy * oy - tca * tca, r2 = c.r * c.r; if (d2 > r2) continue;
+        const t = Math.max(0, tca - Math.sqrt(r2 - d2));
+        if (t <= range && (!best || t < best.t)) best = { body: b, t, part: c.part };
+      }
+    };
+    for (const b of this.system.bodies) if (!(b instanceof Star) && V.dist(o, b.pos) < b.radius + range) test(b, b.circles());
+    for (const r of this.activeRocks) if (r.alive && V.dist(o, r.pos) < r.radius + range) test(r, r.circles());
+    for (const f of this.free) if (f !== exclude && V.dist(o, f.pos) < f.boundR + range) test(f, f.circles());
+    return best;
+  }
+  /** Asteroid clumps near something (a free body, or the camera) join collisions and rendering. */
+  updateFields(extra) {
+    this.activeRocks = [];
+    for (const f of this.system.fields) {
+      f.updateCenter(this.time);
+      f.active = this.free.some(b => V.dist(b.pos, f.pos) < f.reach + b.boundR) || !!(extra && extra.some(p => V.dist(p.pos, f.pos) < f.reach + p.r));
+      f.update(this.time);   // positions always current (cheap); only active clumps join collisions
+      if (f.active) for (const r of f.rocks) if (r.alive) this.activeRocks.push(r);
+    }
+  }
+  step(dt) {
+    this.time += dt;
+    this.system.update(this.time);
+    this.updateFields();
+    for (const b of this.free) {
+      b.force.x = b.force.y = 0; b.torque = 0;
+      const g = this.gravityAt(b.pos); b.gMag = Math.hypot(g.x, g.y); b.inWell = b.gMag > CFG.WELL_G;
+      if (!b.parked) b.applyForce(g.x * b.mass, g.y * b.mass);
+    }
+    for (const b of this.free) b.preStep(dt, this);
+    for (const b of this.free) b.integrate(dt);
+    for (const b of this.free) b.postStep(dt, this);
+    this.collide();
+    for (const b of [...this.free]) b.afterStep(dt, this);
+    for (const f of this.system.fields) if (f.rocks.some(r => !r.alive)) {   // mined-out rocks: remember them as gone, drop them
+      const gone = this.system.gonePaths || (this.system.gonePaths = new Set());
+      for (const r of f.rocks) if (!r.alive) gone.add(r.path);
+      f.rocks = f.rocks.filter(r => r.alive);
+    }
+    this.cleanup();
+    this.fx.update(dt);
+  }
+  collide() {
+    const F = this.free;
+    for (let i = 0; i < F.length; i++) {
+      const A = F[i]; if (!A.alive) continue;
+      if (!A.parked) {
+        for (const c of this.system.bodies) if (V.dist(A.pos, c.pos) < A.boundR + c.radius) this.resolvePair(A, c);
+        for (const r of this.activeRocks) if (r.alive && V.dist(A.pos, r.pos) < A.boundR + r.radius) this.resolvePair(A, r);
+      }
+      for (let j = i + 1; j < F.length; j++) { const C = F[j]; if (!C.alive || (A.parked && C.parked)) continue; if (V.dist(A.pos, C.pos) < A.boundR + C.boundR) this.resolvePair(A, C); }
+    }
+  }
+  resolvePair(A, B) {
+    const ca = A.circles(), cb = B.circles(), contacts = [];
+    for (const a of ca) for (const b of cb) {
+      const dx = a.x - b.x, dy = a.y - b.y, rr = a.r + b.r, d2 = dx * dx + dy * dy;
+      if (d2 >= rr * rr) continue;
+      const d = Math.sqrt(d2) || 1e-9, nx = dx / d, ny = dy / d, pen = rr - d;
+      contacts.push({ nx, ny, pen, px: b.x + nx * (b.r - pen / 2), py: b.y + ny * (b.r - pen / 2), pa: a.part, pb: b.part, impact: 0 });
+    }
+    if (!contacts.length) return;
+    for (let it = 0; it < 2; it++) for (const c of contacts) { const imp = this.impulse(A, B, c, it === 0); if (it === 0) c.impact = imp; }
+    const deep = contacts.reduce((a, c) => c.pen > a.pen ? c : a), imA = A.invMass, imB = B.invMass, sum = imA + imB;
+    if (sum > 0) { const corr = Math.max(deep.pen - 0.0002, 0) * 0.8 / sum; A.pos.x += deep.nx * corr * imA; A.pos.y += deep.ny * corr * imA; B.pos.x -= deep.nx * corr * imB; B.pos.y -= deep.ny * corr * imB; }
+    for (const c of contacts) {
+      A.onContact(B, { part: c.pa, nx: c.nx, ny: c.ny }, c.impact, this);
+      B.onContact(A, { part: c.pb, nx: -c.nx, ny: -c.ny }, c.impact, this);
+      if (c.impact > 0.01) this.events.emit('contact', { a: A, b: B, impact: c.impact, x: c.px, y: c.py });
+    }
+  }
+  /** Rigid-body impulse with Coulomb friction. n points from B to A. Returns impact speed. */
+  impulse(A, B, c, first) {
+    const rax = c.px - A.pos.x, ray = c.py - A.pos.y, rbx = c.px - B.pos.x, rby = c.py - B.pos.y;
+    const va = A.velAt(rax, ray), vb = B.velAt(rbx, rby);
+    let rvx = va.x - vb.x, rvy = va.y - vb.y;
+    const vn = rvx * c.nx + rvy * c.ny; if (vn >= 0) return 0;
+    const impact = -vn, e = first && impact > 0.0015 ? (A.restitution(impact, B) + B.restitution(impact, A)) / 2 : 0;
+    const imA = A.invMass, imB = B.invMass, iiA = A.invInertia, iiB = B.invInertia;
+    const ran = rax * c.ny - ray * c.nx, rbn = rbx * c.ny - rby * c.nx, k = imA + imB + ran * ran * iiA + rbn * rbn * iiB;
+    if (k <= 0) return impact;
+    const j = -(1 + e) * vn / k;
+    A.applyImpulse(c.nx * j, c.ny * j, rax, ray); B.applyImpulse(-c.nx * j, -c.ny * j, rbx, rby);
+    const va2 = A.velAt(rax, ray), vb2 = B.velAt(rbx, rby); rvx = va2.x - vb2.x; rvy = va2.y - vb2.y;
+    const vn2 = rvx * c.nx + rvy * c.ny, tx = rvx - c.nx * vn2, ty = rvy - c.ny * vn2, tl = Math.hypot(tx, ty);
+    if (tl > 1e-9) {
+      const ux = tx / tl, uy = ty / tl, rat = rax * uy - ray * ux, rbt = rbx * uy - rby * ux, kt = imA + imB + rat * rat * iiA + rbt * rbt * iiB, mu = Math.sqrt(A.friction * B.friction);
+      const jt = clamp(-tl / kt, -mu * j, mu * j);
+      A.applyImpulse(ux * jt, uy * jt, rax, ray); B.applyImpulse(-ux * jt, -uy * jt, rbx, rby);
+    }
+    return impact;
+  }
+  cleanup() {
+    const derelicts = this.free.filter(b => b instanceof Assembly && !b.hasHelm && b.alive);
+    for (let i = 0; i < derelicts.length - CFG.MAX_DERELICTS; i++) derelicts[i].alive = false;
+    this.free = this.free.filter(b => b.alive);
+  }
+}
+
+/* ===== 11. DATABASE (tree, deltas only) ==============================
+   <G seed t v>
+     <Q n="1">
+       <S id="G2-0417" seen="1">
+         <D p="P3" mined="12.5"/>          planet / moon mined total
+         <D p="P3.F0.A12" ore="10.2"/>     asteroid ore left (gone="1" when mined out)
+         <C p="P3.C0" xp="150"/>           colony progress
+         <O rel="P3" x y vx vy a park>modules</O>   free objects, relative to a body
+       </S>
+     </Q>
+     <Player sys rel …><Ship>…</Ship><Design>…</Design></Player>
+   </G>                                                                    */
+class GalaxyDB {
+  constructor(seed) { this.seed = seed; this.systems = new Map(); this.player = null; this.time = 0; }
+  node(key) { if (!this.systems.has(key)) this.systems.set(key, { deltas: new Map(), colonies: new Map(), objects: [] }); return this.systems.get(key); }
+  static relState(b, world) {
+    const par = b.parked ? b.parked.body : world.dominant(b.pos);
+    return { rel: par.path, x: b.pos.x - par.pos.x, y: b.pos.y - par.pos.y, vx: b.vel.x - par.vel.x, vy: b.vel.y - par.vel.y, a: b.angle, park: b.parked ? 1 : 0 };
+  }
+  capture(world, exclude) {
+    const sys = world.system, n = this.node(sys.key);
+    n.deltas.clear(); n.colonies.clear(); n.objects = [];
+    for (const b of sys.bodies) if (b.minedTotal > 0) n.deltas.set(b.path, { mined: +b.minedTotal.toFixed(2) });
+    for (const f of sys.fields) for (const r of f.rocks) { if (!r.alive) n.deltas.set(r.path, { gone: 1 }); else if (r.oreLeft < r.maxOre) n.deltas.set(r.path, { ore: +r.oreLeft.toFixed(2) }); }
+    for (const p of sys.gonePaths || []) n.deltas.set(p, { gone: 1 });
+    for (const c of sys.colonies) n.colonies.set(c.path, c.progress);
+    for (const b of world.free) if (b instanceof Assembly && b !== exclude && b.alive && b.list.length) n.objects.push({ ...GalaxyDB.relState(b, world), mods: b.serialize() });
+    this.time = world.time;
+  }
+  apply(world) {
+    const sys = world.system, n = this.systems.get(sys.key);
+    sys.gonePaths = new Set();
+    if (!n) { this.node(sys.key); return; }
+    for (const [p, d] of n.deltas) {
+      const b = sys.find(p); if (!b) continue;
+      if (d.gone) { b.alive = false; sys.gonePaths.add(p); for (const f of sys.fields) f.rocks = f.rocks.filter(r => r !== b); }
+      else if (d.ore != null) { b.oreLeft = d.ore; b.minedTotal = b.maxOre - d.ore; b.updateShape(); }
+      if (d.mined != null) b.minedTotal = d.mined;
+    }
+    for (const c of sys.colonies) if (n.colonies.has(c.path)) { c.progress = n.colonies.get(c.path); c.resetLevel(); }
+    for (const o of n.objects) {
+      const par = sys.find(o.rel) || sys.star, a = Assembly.fromString(o.mods, false);
+      if (!a.list.length) continue;
+      a.angle = o.a; a.pos = { x: par.pos.x + o.x, y: par.pos.y + o.y }; a.vel = { x: par.vel.x + o.vx, y: par.vel.y + o.vy }; a.assist = false;
+      world.add(a); if (o.park) a.park(par);
+    }
+  }
+  toXML() {
+    const q = { 1: [], 2: [], 3: [], 4: [] };
+    for (const [key, n] of this.systems) {
+      const [qq, id] = key.split('/'), parts = [];
+      for (const [p, d] of n.deltas) parts.push(`<D p="${esc(p)}"${Object.entries(d).map(([k, v]) => ` ${k}="${v}"`).join('')}/>`);
+      for (const [p, xp] of n.colonies) parts.push(`<C p="${esc(p)}" xp="${+(+xp).toFixed(1)}"/>`);
+      for (const o of n.objects) parts.push(`<O rel="${esc(o.rel)}" x="${o.x}" y="${o.y}" vx="${o.vx}" vy="${o.vy}" a="${+o.a.toFixed(4)}" park="${o.park}">${esc(o.mods)}</O>`);
+      q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1">${parts.join('')}</S>`);
+    }
+    const P = this.player;
+    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design></Player>` : '';
+    return `<G seed="${this.seed}" t="${+this.time.toFixed(2)}" v="3">${[1, 2, 3, 4].map(n => q[n].length ? `<Q n="${n}">${q[n].join('')}</Q>` : '').join('')}${pl}</G>`;
+  }
+  static fromXML(str) {
+    const doc = new DOMParser().parseFromString(str, 'application/xml'), G = doc.documentElement;
+    if (!G || G.nodeName !== 'G' || doc.getElementsByTagName('parsererror').length) throw new Error('bad save');
+    const db = new GalaxyDB(+G.getAttribute('seed')); db.time = +G.getAttribute('t') || 0;
+    const kids = (el, tag) => [...el.children].filter(c => c.nodeName === tag);
+    for (const Q of kids(G, 'Q')) for (const S of kids(Q, 'S')) {
+      const n = db.node(`Q${Q.getAttribute('n')}/${S.getAttribute('id')}`);
+      for (const D of kids(S, 'D')) { const d = {}; for (const at of D.attributes) if (at.name !== 'p') d[at.name] = +at.value; n.deltas.set(D.getAttribute('p'), d); }
+      for (const C of kids(S, 'C')) n.colonies.set(C.getAttribute('p'), +C.getAttribute('xp'));
+      for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), mods: O.textContent });
+    }
+    const P = kids(G, 'Player')[0];
+    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent };
+    return db;
+  }
+}
+
+/* ===== 12. AUTOPILOT ================================================= */
+class Autopilot {
+  constructor() { this.mode = 'off'; this.phase = ''; this.detour = false; this.arrived = false; }
+  set(mode) { this.mode = mode; this.phase = ''; }
+  angleCmd(ship, a) { const e = wrapAngle(a - ship.angle), al = Math.max(0.3, ship.spec.angAccel); return ship.rateCmd(Math.sign(e) * Math.min(2.2, Math.sqrt(2 * al * 0.5 * Math.abs(e)))); }
+  /**
+   * Track a desired velocity. Only the gravity DIFFERENCE between ship and reference point
+   * is fought (refPos = where the target is), so rendezvous in orbit costs almost nothing —
+   * both are falling together. Under warp, attitude snaps (returned as `snap`).
+   */
+  steer(ship, world, dv, dt, refPos, feed) {
+    const gs = world.gravityAt(ship.pos), gt = feed || (refPos ? world.gravityAt(refPos) : { x: 0, y: 0 }), kv = Math.min(1.4, 0.35 / dt);
+    const g = { x: gs.x - gt.x, y: gs.y - gt.y };
+    const ax = (dv.x - ship.vel.x) * kv - g.x, ay = (dv.y - ship.vel.y) * kv - g.y;
+    const am = Math.hypot(ax, ay), axis = ship.activeAxis();
+    if (axis.thrust <= 0 || am < 1e-7) return { L: { x: 0, y: 0 }, Q: ship.rateCmd(0) };
+    const want = Math.atan2(ay, ax) - Math.atan2(axis.y, axis.x);
+    const err = Math.abs(wrapAngle(want - ship.angle)), warped = world.warp > 1;
+    let s = Math.min(1, am / Math.max(1e-9, axis.thrust * 1e-3 / ship.mass));
+    if (s < (this.fine ? 0.006 : 0.035)) return { L: { x: 0, y: 0 }, Q: warped ? 0 : this.angleCmd(ship, want), snap: warped ? want : null };   // coast: small errors wait
+    if (!warped) { if (err > 0.6) s *= 0.1; else if (err > 0.25) s *= 0.5; }
+    const l = V.rot(ax / am, ay / am, warped ? -want : -ship.angle);
+    return { L: { x: l.x * s, y: l.y * s }, Q: warped ? 0 : this.angleCmd(ship, want), snap: warped ? want : null };
+  }
+  stopCmd(ship, world, dt) { const d = world.dominant(ship.pos); return this.steer(ship, world, d.vel, dt, d.pos); }
+  approachVel(ship, world, tp, tv, stopD, allowLow) {
+    const sx = ship.pos.x, sy = ship.pos.y;
+    let gx = tp.x, gy = tp.y, extra = 0, gvx = tv.x, gvy = tv.y, gStop = stopD;
+    this.detour = false;
+    for (const P of world.system.bodies) {   // planet or moon in the way → waypoint above it
+      if (P instanceof Star) continue;
+      const dx = tp.x - sx, dy = tp.y - sy, L2 = dx * dx + dy * dy || 1, t = clamp(((P.pos.x - sx) * dx + (P.pos.y - sy) * dy) / L2, 0, 1);
+      const cx = sx + dx * t, cy = sy + dy * t, cd = Math.hypot(cx - P.pos.x, cy - P.pos.y);
+      if (t > 0.02 && t < 0.9 && cd < P.radius * 1.08 + 20) {
+        const nx = (cx - P.pos.x) / (cd || 1), ny = (cy - P.pos.y) / (cd || 1);
+        gx = P.pos.x + nx * (P.radius * 1.25 + 60); gy = P.pos.y + ny * (P.radius * 1.25 + 60);
+        extra = Math.hypot(tp.x - gx, tp.y - gy); gvx = P.vel.x; gvy = P.vel.y; gStop = 0; this.detour = true; break;
+      }
+    }
+    const rx = gx - sx, ry = gy - sy, d = Math.hypot(rx, ry) || 1e-9, axis = ship.activeAxis();
+    const a = Math.max(1e-6, axis.thrust * 1e-3 / ship.mass * 0.4);
+    const closing = Math.max(0, ((ship.vel.x - gvx) * rx + (ship.vel.y - gvy) * ry) / (Math.hypot(rx, ry) || 1));
+    const cap = Math.max(closing, ship.cruiseMode && !ship.inWell ? Math.max(1, ship.deltaV * 0.45) : clamp(ship.deltaV * 0.4, 0.15, 4));   // keep fuel to brake, but never brake early
+    const vmax = Math.min(cap, Math.sqrt(2 * a * Math.max(0, d + extra - gStop)));
+    const dv = { x: gvx + rx / d * vmax, y: gvy + ry / d * vmax };
+    const near = world.nearestSurface(ship.pos, ship);
+    if (!allowLow && near.body instanceof Planet && near.d < 30) { const P = near.body, k = (30 - near.d) * 0.05 / V.dist(ship.pos, P.pos); dv.x += (sx - P.pos.x) * k; dv.y += (sy - P.pos.y) * k; }
+    return dv;
+  }
+  /** Long hops: cruise drive to the edge of the target's gravity well, then chemical. */
+  manageCruise(ship, world, target) {
+    if (!ship.spec.cruiseAxis.thrust) { ship.cruiseMode = false; return 0; }
+    const host = target.isPad ? target.planet : target instanceof Asteroid ? target.orbit.parent : target instanceof Planet ? target : world.dominant(target.pos);
+    const wellR = host instanceof Star ? 0 : host.wellR, d = V.dist(ship.pos, target.pos);
+    const want = !ship.inWell && d > wellR * 1.2 + 2e4;
+    ship.cruiseMode = want;
+    return want ? wellR * 1.1 : 0;
+  }
+  update(ship, world, target, dt) {
+    if (this.mode === 'off') return null;
+    if (this.mode === 'stop') { if (ship.landed) { this.set('off'); return null; } this.phase = 'hold'; return this.stopCmd(ship, world, dt); }
+    if (!target || !target.alive || target === ship) { this.set('off'); return null; }
+    const cruiseStop = this.manageCruise(ship, world, target);
+    if (!cruiseStop) {   // same planet as the target? fly orbits, not straight lines
+      const B = target.isPad ? target.planet : target instanceof Asteroid ? target.orbit.parent : null;
+      if (B && !(B instanceof Star) && world.dominant(ship.pos) === B) {
+        const rv = Math.hypot(ship.vel.x - target.vel.x, ship.vel.y - target.vel.y), a = Math.max(1e-6, ship.spec.axis.thrust * 1e-3 / ship.mass * 0.5);
+        if (V.dist(ship.pos, target.pos) > rv * rv / (2 * a) * 1.5 + 25) return this.orbitFollow(ship, world, B, target, dt);
+      }
+      if (target.isPad) return this.toPad(ship, world, target, dt);
+    }
+    const stopD = Math.max(cruiseStop, (target instanceof Planet ? target.radius + 50 : target.boundR || 0) + ship.spec.boundR + 0.06), d = V.dist(ship.pos, target.pos);
+    this.fine = d < stopD + 2;
+    const dv = this.approachVel(ship, world, target.pos, target.vel, stopD, target instanceof Planet);
+    this.phase = cruiseStop ? 'cruise drive' : d < stopD + 0.05 ? 'holding' : (this.detour ? 'detour' : 'approach');
+    return this.steer(ship, world, dv, dt, target.pos);
+  }
+  /**
+   * Orbit-following: hold a circular orbit around B at the target's radius, and catch up
+   * by dropping lower (faster) when the target is ahead — coasting, so warp stays usable.
+   */
+  orbitFollow(ship, world, B, target, dt) {
+    const mu = CFG.G * B.mass, rx = ship.pos.x - B.pos.x, ry = ship.pos.y - B.pos.y, r = Math.hypot(rx, ry), ux = rx / r, uy = ry / r;
+    const tx = target.pos.x - B.pos.x, ty = target.pos.y - B.pos.y, Rt = Math.hypot(tx, ty);
+    let dir;
+    if (target.isPad) { const h = rx * (ship.vel.y - B.vel.y) - ry * (ship.vel.x - B.vel.x); dir = h < 0 ? -1 : 1; }
+    else dir = tx * (target.vel.y - B.vel.y) - ty * (target.vel.x - B.vel.x) < 0 ? -1 : 1;
+    const ahead = wrapAngle(Math.atan2(ty, tx) - Math.atan2(uy, ux)) * dir;   // > 0: target is ahead of us
+    const floor = B.radius + (target.isPad ? 6 : 30);
+    let rGoal = target.isPad ? (Math.abs(ahead) < 0.6 ? B.radius + 8 : B.radius + 45) : Rt;   // pad: skim low as it comes up
+    rGoal = Math.max(floor, rGoal * (1 - clamp(ahead * 0.2, -0.25, 0.25) * (target.isPad && Math.abs(ahead) < 0.6 ? 0 : 1)));
+    const alt = r - B.radius, vr = clamp((rGoal - r) / 300, -0.25, 0.25);
+    const vt = Math.sqrt(mu / r) * clamp(alt / 15, 0.1, 1) * dir;
+    this.fine = false;
+    const dv = { x: B.vel.x + ux * vr - uy * vt, y: B.vel.y + uy * vr + ux * vt };
+    const gB = world.gravityAt(B.pos), cen = vt * vt / r;
+    this.phase = Math.abs(ahead) > 0.05 ? 'phasing orbit' : 'closing';
+    return this.steer(ship, world, dv, dt, null, { x: gB.x - ux * cen, y: gB.y - uy * cen });
+  }
+  toPad(ship, world, o, dt) {
+    this.fine = V.dist(ship.pos, o.padPos) < 3;
+    if (ship.landed && o.isNear(ship.pos)) { this.set('off'); this.arrived = true; return null; }
+    const n = o.normal, pad = o.padPos, h = ship.spec.bottom + 0.12, pv = o.vel;
+    const hover = { x: pad.x + n.x * h, y: pad.y + n.y * h }, tan = { x: -n.y, y: n.x }, lat = (ship.pos.x - pad.x) * tan.x + (ship.pos.y - pad.y) * tan.y;
+    if (this.phase === 'descend' && Math.abs(lat) > 0.06) this.phase = 'approach';
+    let dv;
+    if (this.phase !== 'descend') {
+      dv = this.approachVel(ship, world, hover, pv, 0, true);
+      const spd = Math.hypot(ship.vel.x - pv.x, ship.vel.y - pv.y);
+      this.phase = V.dist(ship.pos, hover) < 0.03 && spd < 0.006 ? 'descend' : (this.detour ? 'detour' : 'approach');
+    } else {
+      const sink = Math.min(0.005, ship.spec.safeLand * 0.4);
+      dv = { x: pv.x - n.x * sink - tan.x * lat * 0.8, y: pv.y - n.y * sink - tan.y * lat * 0.8 };
+    }
+    return this.steer(ship, world, dv, dt, o.planet.pos);   // the pad is not falling: fight the planet's full pull
+  }
+}
+
+/* ===== 13. CAMERA ====================================================
+   The view centre is in absolute km (double). Drawing always uses positions
+   RELATIVE to the camera, so huge coordinates never reach the canvas.
+   The camera turns with the ship, so "up" on screen is always the nose.  */
+class Camera {
+  constructor() { this.x = 0; this.y = 0; this.zoom = 400; this.rot = 0; this.offY = 0; this.shake = 0; this.jx = 0; this.jy = 0; this.buildCenter = { x: 0, y: 0 }; }
+  apply(ctx, W, H) { const z = this.zoom, c = Math.cos(this.rot) * z, s = Math.sin(this.rot) * z; ctx.setTransform(c, s, -s, c, W / 2 + this.jx, H / 2 + this.offY + this.jy); }
+  toScreenRel(dx, dy, W, H) { const c = Math.cos(this.rot), s = Math.sin(this.rot), z = this.zoom; return { x: (dx * c - dy * s) * z + W / 2 + this.jx, y: (dx * s + dy * c) * z + H / 2 + this.offY + this.jy }; }
+  toScreen(wx, wy, W, H) { return this.toScreenRel(wx - this.x, wy - this.y, W, H); }
+  viewR(W, H) { return Math.hypot(W, H) / 2 / this.zoom; }
+  update(game, dt, W, H) {
+    const st = game.sm.cur, base = Math.min(W, H) / 260, world = game.world, ship = game.ship;
+    const focus = st.name === 'walk' && game.crew.host ? game.crew.host : ship;
+    let tz, tr = -focus.angle, off = 0, cx = focus.pos.x, cy = focus.pos.y;
+    if (st.name === 'build') {
+      const b = game.build.bounds(), cg = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }, cw = ship.gridToWorld(cg.x, cg.y);
+      this.buildCenter = cg; cx = cw.x; cy = cw.y;
+      const visH = H * (1 - game.hud.panelFrac());
+      tz = Math.min(W / ((b.x1 - b.x0 + 4) * CELL), visH / ((b.y1 - b.y0 + 4) * CELL)) * 0.95;
+      off = -(H - visH) / 2; this.rot = -ship.angle;
+    } else {
+      const near = world.nearestSurface(focus.pos, focus), ref = near.body && near.d < 50 ? near.body : world.dominant(focus.pos), sp = Math.hypot(focus.vel.x - ref.vel.x, focus.vel.y - ref.vel.y);   // zoom by speed relative to what's nearby
+      tz = (st.interior ? 1.6 : 0.62 / (1 + Math.min(sp, 1.5) / (170 * U))) * base / U * game.userZoom;   // speed zoom-out, capped so the ship stays visible
+      if (game.mapLevel === 1) {
+        const d = ref; cx = d.pos.x; cy = d.pos.y; let ext = d.radius * 4;
+        for (const b of world.system.bodies) if (b.orbit && b.orbit.parent === d) ext = Math.max(ext, b.orbit.a * 1.15);
+        for (const f of world.system.fields) if (f.parent === d) ext = Math.max(ext, f.a * 1.2);
+        ext = Math.max(ext, V.dist(focus.pos, d.pos) * 1.1); tz = Math.min(W, H) / 2 / ext * game.userZoom; tr = 0;
+      }
+      if (game.mapLevel === 2) { cx = world.system.star.pos.x; cy = world.system.star.pos.y; tz = Math.min(W, H) / 2 / (world.system.extent * 1.08) * game.userZoom; tr = 0; }
+      this.rot += wrapAngle(tr - this.rot) * (1 - Math.exp(-dt * 8));
+    }
+    const k = 1 - Math.exp(-dt * 5);
+    this.zoom = Math.exp(lerp(Math.log(this.zoom), Math.log(tz), k));
+    this.x = cx; this.y = cy;
+    this.offY = lerp(this.offY, off, k);
+    this.shake = Math.max(0, this.shake - dt * 30);
+    this.jx = (Math.random() - 0.5) * this.shake; this.jy = (Math.random() - 0.5) * this.shake;
+  }
+}
+
+/* ===== 14. RENDERER ==================================================
+   Layers back→front: stars (pixel) → SVG spheres → view (pixel, transparent).
+   Level of detail per sphere by screen radius:
+     < 1.5 px  : dot on the pixel layer
+     ≤ 3500 px : SVG vector sphere
+     larger    : pixel "horizon" — only the nearby arc of ground, in screen space */
+class VectorLayer {
+  constructor(svg) { this.svg = svg; this.defs = svg.querySelector('#vecdefs'); this.root = svg.querySelector('#vecw'); this.els = new Map(); this.ns = 'http://www.w3.org/2000/svg'; }
+  sync(game, W, H) {
+    const cam = game.camera, sx = innerWidth / W, sy = innerHeight / H, z = cam.zoom, c = Math.cos(cam.rot) * z, s = Math.sin(cam.rot) * z;
+    this.root.setAttribute('transform', `matrix(${c * sx} ${s * sy} ${-s * sx} ${c * sy} ${(W / 2 + cam.jx) * sx} ${(H / 2 + cam.offY + cam.jy) * sy})`);
+    const vr = cam.viewR(W, H), star = game.world.system.star;
+    for (const b of game.world.system.bodies) {
+      const px = b.radius * z, dx = b.pos.x - cam.x, dy = b.pos.y - cam.y, vis = px >= CFG.SVG_MIN_PX && px <= CFG.SVG_MAX_PX && Math.hypot(dx, dy) - b.radius * (b instanceof Star ? 3 : 1.15) < vr;
+      let el = this.els.get(b);
+      if (!vis) { if (el) el.root.setAttribute('display', 'none'); continue; }
+      if (!el) { el = b.buildSVG(this.ns, this.defs); this.root.appendChild(el.root); this.els.set(b, el); }
+      el.root.removeAttribute('display');
+      el.root.setAttribute('transform', `translate(${dx} ${dy})`);
+      if (el.lit) el.lit.setAttribute('transform', `rotate(${(Math.atan2(star.pos.y - b.pos.y, star.pos.x - b.pos.x) * 180 / Math.PI).toFixed(2)})`);
+    }
+  }
+  clear() { for (const [, el] of this.els) el.root.remove(); this.els.clear(); this.defs.innerHTML = ''; }
+}
+class Renderer {
+  constructor() {
+    this.cv = $('#view'); this.ctx = this.cv.getContext('2d');
+    this.sc = $('#stars'); this.sctx = this.sc.getContext('2d');
+    this.vec = new VectorLayer($('#vec'));
+    this.resize(); addEventListener('resize', () => this.resize());
+  }
+  resize() { const W = innerWidth, H = innerHeight; this.px = clamp(Math.round(Math.min(W, H) / 240), 2, 4); for (const c of [this.cv, this.sc]) { c.width = Math.ceil(W / this.px); c.height = Math.ceil(H / this.px); } }
+  toBuf(cx, cy) { return { x: cx / innerWidth * this.cv.width, y: cy / innerHeight * this.cv.height }; }
+  render(game) {
+    const c = this.ctx, W = this.cv.width, H = this.cv.height, st = game.sm.cur;
+    if (st.name === 'galaxy') { this.sctx.setTransform(1, 0, 0, 1, 0, 0); this.sctx.fillStyle = '#04050b'; this.sctx.fillRect(0, 0, W, H); this.vec.root.setAttribute('display', 'none'); game.galaxyView.render(c, W, H); return; }
+    this.vec.root.removeAttribute('display');
+    const cam = game.camera, world = game.world, sys = world.system, vr = cam.viewR(W, H);
+    this.drawStars(this.sctx, cam, W, H, world.galaxy.seed);
+    this.vec.sync(game, W, H);
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, H); c.imageSmoothingEnabled = false;
+    this.drawOrbits(c, game, W, H);
+    for (const b of sys.bodies) if (b.radius * cam.zoom > CFG.SVG_MAX_PX && V.dist(b.pos, cam) - b.radius < vr) this.drawHorizon(c, game, b, W, H);
+    for (const col of sys.colonies) if (cam.zoom * U > 0.02 && V.dist(col.padPos, cam) < vr + 0.6) this.drawColony(c, col, game, W, H);
+    if (game.started) world.updateFields([{ pos: cam, r: vr }]);   // wake clumps the camera can see
+    cam.apply(c, W, H);
+    for (const r of world.activeRocks) if (V.dist(r.pos, cam) < vr + r.radius && r.radius * cam.zoom > 0.5) this.drawAsteroid(c, r, cam);
+    const v = { t: game.time };
+    for (const b of world.free) {
+      if (!(b instanceof Assembly) || V.dist(b.pos, cam) > vr + b.boundR || b.boundR * cam.zoom < 1) continue;
+      v.interior = (st.name === 'walk' && b === game.crew.host) || (st.name === 'build' && b === game.ship);
+      this.drawAssembly(c, b, v, cam);
+    }
+    if (st.name === 'walk' || st.name === 'build') this.drawCrew(c, game.crew, cam);
+    if (st.name === 'build') game.build.drawOverlay(c, cam);
+    for (const b of world.free) if (b.beams && b.beams.length) this.drawBeams(c, b, cam);
+    this.drawParticles(c, world.fx, cam);
+    if (game.debug) this.drawDebug(c, game, cam);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    this.drawMarkers(c, game, W, H);
+    if (game.target && st.name !== 'build') this.drawTarget(c, game, W, H);
+  }
+  drawStars(c, cam, W, H, seed) {
+    c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#04050b'; c.fillRect(0, 0, W, H);
+    const layers = [[0.0008, '#3a3f5a', 3], [0.002, '#6a7090', 2], [0.005, '#c8cce0', 1]], T = 64, diag = Math.hypot(W, H) / 2 + 2, cs = Math.cos(cam.rot), sn = Math.sin(cam.rot);
+    for (const [p, col, n] of layers) {
+      c.fillStyle = col;
+      const ox = (cam.x * p) % 1e6, oy = (cam.y * p) % 1e6;
+      const tx0 = Math.floor((ox - diag) / T), tx1 = Math.floor((ox + diag) / T), ty0 = Math.floor((oy - diag) / T), ty1 = Math.floor((oy + diag) / T);
+      for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) for (let i = 0; i < n; i++) {
+        const sx = tx * T + hash2(tx, ty, seed + i * 31 + p * 1e6) * T - ox, sy = ty * T + hash2(ty, tx, seed + i * 57 + p * 1e6) * T - oy;
+        const X = sx * cs - sy * sn + W / 2, Y = sx * sn + sy * cs + H / 2;
+        if (X >= 0 && X < W && Y >= 0 && Y < H) c.fillRect(X | 0, Y | 0, 1, 1);
+      }
+    }
+  }
+  drawOrbits(c, game, W, H) {
+    const cam = game.camera, vr = cam.viewR(W, H);
+    c.lineWidth = 1;
+    for (const b of game.world.system.bodies) {
+      const o = b.orbit; if (!o || o.a * cam.zoom < 6 || o.a * cam.zoom > 4e5) continue;
+      if (Math.abs(V.dist(o.parent.pos, cam) - o.a) > vr + o.a * o.e * 2 + 1) continue;
+      c.strokeStyle = b instanceof Moon ? 'rgba(120,140,190,.28)' : 'rgba(120,150,220,.4)';
+      c.beginPath();
+      for (let i = 0; i <= 160; i++) { const p = o.pointAt(i / 160 * TAU), s = cam.toScreen(o.parent.pos.x + p.x, o.parent.pos.y + p.y, W, H); if (i) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }
+      c.stroke();
+    }
+  }
+  /** Close to a big sphere: draw only the nearby arc of ground, in screen space (keeps precision). */
+  drawHorizon(c, game, b, W, H) {
+    const cam = game.camera, R = b.radius, vr = cam.viewR(W, H), dx = b.pos.x - cam.x, dy = b.pos.y - cam.y;
+    const phi = Math.atan2(-dy, -dx), span = Math.min(Math.PI, vr / R * 1.6 + 1e-4), N = 48, depth = Math.min(R * 0.5, vr * 3);
+    const pt = (a, r) => cam.toScreenRel(dx + Math.cos(a) * r, dy + Math.sin(a) * r, W, H);
+    const ground = b instanceof Star ? b.color : b.groundColor;
+    c.fillStyle = shade(ground, -0.15); c.beginPath();
+    for (let i = 0; i <= N; i++) { const p = pt(phi - span + 2 * span * i / N, R); i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y); }
+    for (let i = N; i >= 0; i--) { const p = pt(phi - span + 2 * span * i / N, R - depth); c.lineTo(p.x, p.y); }
+    c.fill();
+    if (b instanceof Star) return;
+    for (const lvl of [0, 1]) {   // blocky ground tiles at power-of-two sizes so they never swim
+      const s = Math.pow(2, Math.ceil(Math.log2(vr / 30)) - lvl * 2), k0 = Math.floor((phi - span) * R / s), k1 = Math.ceil((phi + span) * R / s), seed = (b.noiseSeed | 0) + lvl * 101 + Math.round(Math.log2(s)) * 7;
+      if (k1 - k0 > 400) continue;
+      for (let k = k0; k < k1; k++) {
+        const h = hash2(k, lvl, seed); if (lvl && h < 0.6) continue;
+        const a0 = k * s / R, a1 = (k + 1) * s / R, d0 = R - s * (0.2 + hash2(k, 7, seed) * 0.8), p0 = pt(a0, R), p1 = pt(a1, R), p2 = pt(a1, d0), p3 = pt(a0, d0);
+        c.fillStyle = shade(ground, (h - 0.5) * 0.35 - 0.05 * lvl);
+        c.beginPath(); c.moveTo(p0.x, p0.y); c.lineTo(p1.x, p1.y); c.lineTo(p2.x, p2.y); c.lineTo(p3.x, p3.y); c.fill();
+      }
+    }
+    c.strokeStyle = shade(ground, 0.25); c.lineWidth = 1; c.beginPath();
+    for (let i = 0; i <= N; i++) { const p = pt(phi - span + 2 * span * i / N, R); i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y); }
+    c.stroke();
+  }
+  drawColony(c, o, game, W, H) {
+    const cam = game.camera, P = o.planet, R = P.radius, t = game.time;
+    const frame = (dx, fn) => {
+      const a = o.angle + dx * U / R, rx = P.pos.x - cam.x + Math.cos(a) * R, ry = P.pos.y - cam.y + Math.sin(a) * R;
+      cam.apply(c, W, H); c.translate(rx, ry); c.rotate(a + Math.PI / 2); c.scale(U, U); fn();
+    };
+    for (let dx = -360; dx <= 360; dx += 40) frame(dx, () => { c.fillStyle = '#3d3f44'; c.fillRect(-21, -2, 42, 16); c.fillStyle = '#4a4d53'; c.fillRect(-21, -2, 42, 3); });
+    frame(0, () => {
+      c.fillStyle = '#1e2024'; c.fillRect(-62, -5, 124, 18); c.fillStyle = '#6d7077'; c.fillRect(-60, -4, 120, 15);
+      c.fillStyle = '#ffcc1a'; for (let i = -60; i < 60; i += 10) c.fillRect(i, -4, 5, 2);
+      c.fillStyle = '#e8e8e0'; c.fillRect(-8, 0, 3, 9); c.fillRect(5, 0, 3, 9); c.fillRect(-5, 3.5, 10, 2);
+      c.fillStyle = (t * 2 % 1) < 0.5 ? '#7dff5a' : '#1d4a12'; c.fillRect(-62, -8, 4, 4); c.fillRect(58, -8, 4, 4);
+    });
+    for (let i = 0; i < o.buildings; i++) {
+      const b = o.lots[i];
+      frame(b.x, () => {
+        const w = b.w, h = b.h;
+        c.fillStyle = 'rgba(0,0,0,.35)';
+        if (b.kind === 'dome' || b.kind === 'tank') { c.beginPath(); c.arc(4, -w / 2 + 4, w / 2, 0, TAU); c.fill(); } else c.fillRect(-w / 2 + 4, -h + 4, w, h);
+        if (b.kind === 'dome') { c.fillStyle = shade(b.col, -0.4); c.beginPath(); c.arc(0, -w / 2, w / 2, 0, TAU); c.fill(); c.fillStyle = '#9fd6ef'; c.beginPath(); c.arc(0, -w / 2, w / 2 - 3, 0, TAU); c.fill(); c.fillStyle = '#d9f3ff'; c.fillRect(-w / 5, -w * 0.8, w / 6, w / 6); }
+        else if (b.kind === 'tank') { c.fillStyle = '#5a5d63'; c.beginPath(); c.arc(0, -w / 2, w / 2, 0, TAU); c.fill(); c.fillStyle = b.col; c.beginPath(); c.arc(0, -w / 2, w / 2 - 3, 0, TAU); c.fill(); c.fillStyle = shade(b.col, -0.3); c.fillRect(-w / 2 + 3, -w / 2 - 1.5, w - 6, 3); }
+        else {
+          const tall = b.kind === 'tower' ? 1.6 : 1, hw = b.kind === 'tower' ? w * 0.45 : w;
+          c.fillStyle = shade(b.col, -0.5); c.fillRect(-hw / 2, -h * tall, hw, h * tall);
+          c.fillStyle = b.col; c.fillRect(-hw / 2 + 2, -h * tall + 2, hw - 4, h * tall - 4);
+          c.fillStyle = shade(b.col, 0.25); c.fillRect(-hw / 2 + 2, -h * tall + 2, hw - 4, 2);
+          c.fillStyle = shade(b.col, -0.25); for (let k = 0; k < 3; k++) c.fillRect(-hw / 2 + 5 + k * (hw - 10) / 3, -h * tall + 7, Math.max(2, (hw - 16) / 4), 4);
+          if (b.kind === 'tower') { c.fillStyle = (t + b.x) % 1.4 < 0.7 ? '#ff4a3a' : '#40100c'; c.fillRect(-2, -h * tall - 4, 4, 4); }
+        }
+      });
+    }
+    c.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  drawAsteroid(c, a, cam) { const s = a.baseR * 2 * a.scale; c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.drawImage(a.getSprite(), -s / 2, -s / 2, s, s); c.restore(); }
+  drawAssembly(c, a, v, cam) {
+    c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U);
+    for (const m of a.list) { c.save(); c.translate((m.gx - a.com.x) * 16, (m.gy - a.com.y) * 16); m.draw(c, v); c.restore(); }
+    if (v.interior) this.drawWalls(c, a);
+    for (const m of a.list) { c.save(); c.translate((m.gx - a.com.x) * 16, (m.gy - a.com.y) * 16); m.drawEffects(c, v); c.restore(); }
+    c.restore();
+  }
+  drawWalls(c, a) {
+    c.fillStyle = '#c3c8d0';
+    for (const m of a.list) {
+      if (!m.stats.walkable) continue;
+      const lx = (m.gx - a.com.x) * 16, ly = (m.gy - a.com.y) * 16;
+      for (const d of DIR4) { const n = a.at(m.gx + d.x, m.gy + d.y); if (n && n.stats.walkable) continue; const x = lx + d.x * 7, y = ly + d.y * 7; if (d.x) c.fillRect(x - 1.5, y - 8.5, 3, 17); else c.fillRect(x - 8.5, y - 1.5, 17, 3); }
+    }
+  }
+  drawCrew(c, crew, cam) {
+    const a = crew.host; if (!a) return;
+    c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U); c.translate((crew.x - a.com.x) * 16, (crew.y - a.com.y) * 16); c.rotate(crew.face + Math.PI / 2);
+    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(1, 1, 4, 2.6, 0, 0, TAU); c.fill();
+    const sw = Math.sin(crew.walk) * 2.2;
+    c.fillStyle = '#1f2a44'; c.fillRect(-2.6, -1 + sw, 2, 3); c.fillRect(0.6, -1 - sw, 2, 3);
+    c.fillStyle = '#e8792a'; c.fillRect(-3.8, -1.6, 7.6, 3.4);
+    c.fillStyle = '#f2b37a'; c.fillRect(-4.4, -1 - sw * 0.5, 1.2, 2.2); c.fillRect(3.2, -1 + sw * 0.5, 1.2, 2.2);
+    c.fillStyle = '#6b3b1d'; c.beginPath(); c.arc(0, 0, 2.2, 0, TAU); c.fill();
+    c.fillStyle = '#f2b37a'; c.fillRect(-1, -2.4, 2, 1);
+    c.restore();
+  }
+  drawBeams(c, a, cam) {
+    const z = cam.zoom;
+    for (const b of a.beams) {
+      const x1 = b.x1 - cam.x, y1 = b.y1 - cam.y, x2 = b.x2 - cam.x, y2 = b.y2 - cam.y;
+      c.strokeStyle = 'rgba(255,60,40,.45)'; c.lineWidth = 3 / z; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+      c.strokeStyle = '#ffd2c8'; c.lineWidth = 1.2 / z; c.stroke();
+      if (b.hit) { c.fillStyle = '#fff3b0'; const r = (3 + Math.random() * 3) / z; c.fillRect(x2 - r / 2, y2 - r / 2, r, r); }
+    }
+  }
+  drawParticles(c, fx, cam) {
+    const minS = 1 / cam.zoom;
+    for (const p of fx.list) {
+      const t = p.life / p.max;
+      c.fillStyle = p.color === 'ex' ? (t > 0.7 ? '#fff1b0' : t > 0.45 ? '#ffb02a' : t > 0.25 ? '#e2521f' : '#5a5a60') : p.color === 'cx' ? (t > 0.5 ? '#d8f4ff' : t > 0.25 ? '#5fa8ff' : '#2a3c6a') : p.color;
+      const s = Math.max(minS, p.size * (p.kind ? 0.6 + (1 - t) * 1.2 : 1));
+      c.fillRect(p.x - cam.x - s / 2, p.y - cam.y - s / 2, s, s);
+    }
+  }
+  drawDebug(c, game, cam) {
+    c.lineWidth = 1 / cam.zoom;
+    for (const b of game.world.free) { c.strokeStyle = '#0f0'; for (const ci of b.circles()) { c.beginPath(); c.arc(ci.x - cam.x, ci.y - cam.y, ci.r, 0, TAU); c.stroke(); } }
+    c.strokeStyle = '#f0f'; for (const r of game.world.activeRocks) { c.beginPath(); c.arc(r.pos.x - cam.x, r.pos.y - cam.y, r.radius, 0, TAU); c.stroke(); }
+  }
+  /** Things too small to see get a pixel marker; names on the map. */
+  drawMarkers(c, game, W, H) {
+    const cam = game.camera, world = game.world, map = game.mapLevel > 0, z = cam.zoom;
+    c.font = '8px monospace'; c.textBaseline = 'middle';
+    for (const b of world.system.bodies) {
+      const s = cam.toScreen(b.pos.x, b.pos.y, W, H), px = b.radius * z;
+      if (s.x < -20 || s.y < -20 || s.x > W + 20 || s.y > H + 20) continue;
+      if (px < CFG.SVG_MIN_PX) { c.fillStyle = b instanceof Star ? b.color : b instanceof Moon ? '#8c94a8' : b.groundColor; const r = b instanceof Star ? 2 : b instanceof Moon ? 1 : 1.5; c.fillRect(s.x - r, s.y - r, r * 2, r * 2); }
+      if (map && !(b instanceof Moon && game.mapLevel === 2)) { c.fillStyle = '#c9cbd6'; c.fillText(b instanceof Star ? b.name : b.name.split(' ').pop(), s.x + Math.max(4, px + 3), s.y); }
+    }
+    if (z * game.ship.boundR < 4) {
+      for (const f of world.system.fields) { const s = cam.toScreen(f.pos.x, f.pos.y, W, H); if (s.x > 0 && s.y > 0 && s.x < W && s.y < H) { c.fillStyle = 'rgba(200,180,150,.7)'; c.fillRect(s.x - 1, s.y - 1, 2, 2); } }
+      for (const col of world.system.colonies) { const s = cam.toScreen(col.padPos.x, col.padPos.y, W, H); c.fillStyle = '#7dff5a'; c.fillRect(s.x - 2, s.y - 2, 4, 4); if (map) c.fillText(col.name, s.x + 5, s.y + 7); }
+      for (const b of world.free) { if (b === game.ship) continue; const s = cam.toScreen(b.pos.x, b.pos.y, W, H); c.fillStyle = '#9aa3b8'; c.fillRect(s.x - 1, s.y - 1, 2, 2); }
+      const s = cam.toScreen(game.ship.pos.x, game.ship.pos.y, W, H), a = game.ship.angle + cam.rot, pt = (dx, dy) => { const r = V.rot(dx, dy, a); return [s.x + r.x, s.y + r.y]; };
+      c.fillStyle = '#ffcc1a'; c.beginPath(); c.moveTo(...pt(0, -5)); c.lineTo(...pt(3.5, 4)); c.lineTo(...pt(-3.5, 4)); c.fill();
+    }
+  }
+  drawTarget(c, game, W, H) {
+    const t = game.target, cam = game.camera, p = cam.toScreen(t.pos.x, t.pos.y, W, H), m = 10;
+    c.fillStyle = '#ffcc1a';
+    if (p.x > m && p.x < W - m && p.y > m && p.y < H - m) {
+      const r = Math.max(6, (t.boundR || 0) * cam.zoom + 3), L = 4;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const x = Math.round(p.x + sx * r), y = Math.round(p.y + sy * r); c.fillRect(sx < 0 ? x : x - L, y, L, 1); c.fillRect(x, sy < 0 ? y : y - L, 1, L); }
+    } else {
+      const a = Math.atan2(p.y - H / 2, p.x - W / 2), ex = clamp(p.x, m, W - m), ey = clamp(p.y, m, H - m);
+      c.save(); c.translate(ex, ey); c.rotate(a); c.beginPath(); c.moveTo(5, 0); c.lineTo(-4, -4); c.lineTo(-4, 4); c.fill(); c.restore();
+    }
+  }
+}
+/** Galaxy map: pan / zoom over all stars, pick one, jump. */
+class GalaxyView {
+  constructor(game) { this.game = game; this.cx = 0; this.cy = 0; this.zoom = 4; this.sel = null; }
+  open() { const s = this.game.world.system.rec; this.cx = s.x; this.cy = s.y; }
+  toScreen(s, W, H) { return { x: (s.x - this.cx) * this.zoom + W / 2, y: (s.y - this.cy) * this.zoom + H / 2 }; }
+  pick(bx, by, W, H) { let best = null, bd = 8; for (const s of this.game.galaxy.stars) { const p = this.toScreen(s, W, H), d = Math.hypot(p.x - bx, p.y - by); if (d < bd) { bd = d; best = s; } } return best; }
+  render(c, W, H) {
+    const g = this.game, gal = g.galaxy, cur = g.world.system.rec, z = this.zoom;
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W, H);
+    const o = this.toScreen({ x: 0, y: 0 }, W, H);
+    c.strokeStyle = 'rgba(120,130,170,.35)'; c.lineWidth = 1; c.beginPath(); c.moveTo(o.x, 0); c.lineTo(o.x, H); c.moveTo(0, o.y); c.lineTo(W, o.y); c.stroke();
+    c.font = '8px monospace'; c.fillStyle = 'rgba(160,170,210,.8)';
+    for (const [n, sx, sy] of [['Q1', 1, -1], ['Q2', -1, -1], ['Q3', -1, 1], ['Q4', 1, 1]]) c.fillText(n, o.x + sx * 30 - 6, o.y + sy * 30);
+    if (z > 12) { c.strokeStyle = 'rgba(80,90,130,.25)'; const C = CFG.CHUNK_LY * z; c.beginPath(); for (let x = (o.x % C + C) % C; x < W; x += C) { c.moveTo(x, 0); c.lineTo(x, H); } for (let y = (o.y % C + C) % C; y < H; y += C) { c.moveTo(0, y); c.lineTo(W, y); } c.stroke(); }
+    for (const s of gal.stars) {
+      const p = this.toScreen(s, W, H); if (p.x < 0 || p.y < 0 || p.x >= W || p.y >= H) continue;
+      c.fillStyle = s.col; const big = z > 8 && 'OBA'.includes(s.letter) ? 2 : 1; c.fillRect(p.x | 0, p.y | 0, big, big);
+      if (g.db.systems.has(s.key) && z > 4) { c.fillStyle = '#7dff5a'; c.fillRect((p.x | 0) - 1, (p.y | 0) + 2, 3, 1); }
+    }
+    const range = g.ship.spec.jumpRating ? g.ship.jumpRange : 0, cp = this.toScreen(cur, W, H);
+    if (range) { c.strokeStyle = 'rgba(200,155,255,.7)'; c.beginPath(); c.arc(cp.x, cp.y, range * z, 0, TAU); c.stroke(); }
+    c.strokeStyle = '#ffcc1a'; c.strokeRect(cp.x - 3, cp.y - 3, 7, 7);
+    if (this.sel) { const p = this.toScreen(this.sel, W, H); c.strokeStyle = '#5fd0ff'; c.beginPath(); c.arc(p.x + 0.5, p.y + 0.5, 5, 0, TAU); c.stroke(); c.setLineDash([2, 2]); c.beginPath(); c.moveTo(cp.x, cp.y); c.lineTo(p.x, p.y); c.stroke(); c.setLineDash([]); }
+  }
+}
+
+/* ===== 15. STATES + BUILDER ========================================= */
+class State { constructor(game, name) { this.game = game; this.name = name; } enter() {} exit() {} update() {} hint() { return ''; } }
+class PilotState extends State {
+  constructor(g) { super(g, 'pilot'); this.flight = true; }
+  enter() { const g = this.game, c = g.ship.cockpit; g.crew.board(g.ship); if (c) g.crew.placeAt(c); }
+  update(dt) {
+    const g = this.game, inp = g.input, ship = g.ship;
+    if (inp.hit('use')) { g.sm.go('walk'); return; }
+    const mv = inp.move(), thrust = -mv.y, turn = mv.x, strafe = (inp.isDown('strafeR') ? 1 : 0) - (inp.isDown('strafeL') ? 1 : 0);
+    ship.laserOn = inp.isDown('laser');
+    let manual = null;
+    if (inp.isDown('brake')) manual = { brake: true };
+    else if (Math.abs(thrust) > 0.05 || Math.abs(turn) > 0.05 || strafe) manual = { L: { x: strafe, y: -thrust }, Q: ship.assist ? ship.rateCmd(turn * 2.2) : turn, turn };
+    g.fly(manual, dt);
+  }
+  exit() { this.game.ship.laserOn = false; }
+  hint() {
+    const g = this.game;
+    if (g.atPad()) return g.touch ? 'Landed at colony — tap PORT' : 'Landed at colony — P: spaceport · W: lift off';
+    if (g.ship.cargoFull) return 'Cargo full — fly to a colony to sell';
+    return g.touch ? 'Stick: thrust / turn · USE: leave seat' : 'W/S thrust · A/D turn · Q/E strafe · SPACE laser · X brake · , . warp · C cruise · G galaxy';
+  }
+}
+class WalkState extends State {
+  constructor(g) { super(g, 'walk'); this.interior = true; this.flight = true; }
+  enter(prev) { const g = this.game; if (prev === 'pilot') { const c = g.ship.cockpit; if (c) g.crew.placeAt(c); } }
+  update(dt) {
+    const g = this.game, crew = g.crew;
+    crew.update(dt / g.world.warp, g.input.move());
+    const m = crew.cell();
+    if (g.input.hit('use') && m && m.has('station') && crew.host === g.ship) { g.sm.go('pilot'); return; }
+    g.fly(null, dt);
+  }
+  hint() {
+    const g = this.game, m = g.crew.cell(), ap = g.autopilot.mode !== 'off' ? ` · autopilot ${g.autopilot.mode}` : ' · coasting';
+    if (g.crew.host !== g.ship) return 'Stranded on a cut-off section — TOW brings you home';
+    if (m && m.has('station')) return (g.touch ? 'USE: take the helm' : 'F: take the helm') + ap;
+    if (m && m.stats.oreCap) { const o = m.ore; return `Cargo bay: ${o.iron | 0} iron · ${o.ice | 0} ice · ${o.plat | 0} plat / ${m.stats.oreCap}`; }
+    return (g.touch ? 'Stick: walk' : 'WASD: walk') + ap;
+  }
+}
+class DockState extends State {
+  constructor(g) { super(g, 'dock'); this.paused = true; }
+  enter() { this.game.hud.showDock(true); this.game.save(); }
+  exit() { this.game.hud.showDock(false); this.game.save(); }
+}
+class BuildState extends State {
+  constructor(g) { super(g, 'build'); this.interior = true; this.prev = 'pilot'; }
+  enter(prev) { this.prev = prev === 'walk' ? 'walk' : 'pilot'; this.game.ship.laserOn = false; this.game.mapLevel = 0; this.game.hud.showBuild(true); }
+  exit() { this.game.hud.showBuild(false); this.game.save(); }
+  update(dt) { const g = this.game; if (g.input.hit('build')) { g.sm.go(this.prev); return; } g.fly(null, dt); g.hud.refreshBuild(); }
+}
+class GalaxyState extends State {
+  constructor(g) { super(g, 'galaxy'); this.prev = 'pilot'; }
+  enter(prev) { this.prev = prev === 'walk' ? 'walk' : 'pilot'; this.game.galaxyView.open(); this.game.hud.showGalaxy(true); }
+  exit() { this.game.hud.showGalaxy(false); }
+  update(dt) { const g = this.game; if (g.input.hit('galaxy')) { g.sm.go(this.prev); return; } g.fly(null, dt); }
+}
+class StateMachine {
+  constructor() { this.states = {}; this.cur = null; }
+  add(s) { this.states[s.name] = s; return this; }
+  go(name) { const prev = this.cur ? this.cur.name : null; if (this.cur) this.cur.exit(name); this.cur = this.states[name]; this.cur.enter(prev); document.body.dataset.state = name; }
+}
+class Builder {
+  constructor(game) { this.game = game; this.tool = 'place'; this.sel = 'hull'; }
+  get ship() { return this.game.ship; }
+  bounds() { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const m of this.ship.list) { x0 = Math.min(x0, m.gx); x1 = Math.max(x1, m.gx); y0 = Math.min(y0, m.gy); y1 = Math.max(y1, m.gy); } return { x0, x1, y0, y1 }; }
+  candidates() { const out = new Map(), s = this.ship; for (const m of s.list) for (const d of DIR4) { const x = m.gx + d.x, y = m.gy + d.y; if (!s.at(x, y)) out.set(x + ',' + y, { x, y }); } return [...out.values()]; }
+  screenToGrid(bx, by) { const g = this.game, cam = g.camera, W = g.renderer.cv.width, H = g.renderer.cv.height; return { x: (bx - W / 2) / cam.zoom / CELL + cam.buildCenter.x, y: (by - H / 2 - cam.offY) / cam.zoom / CELL + cam.buildCenter.y }; }
+  tap(bx, by) {
+    const gp = this.screenToGrid(bx, by), x = Math.round(gp.x), y = Math.round(gp.y), m = this.ship.at(x, y);
+    if (this.tool === 'remove') return m ? this.cut(m) : this.info('Nothing there.');
+    if (m) { if (!m.stats.rotatable) return this.info(m.stats.name + ' does not rotate.'); m.rot = (m.rot + 1) % 4; this.ship.dirty = true; return this.info(m.stats.name + ' now ' + (m.has('miner') ? 'aims ' : 'pushes ') + ['forward', 'right', 'back', 'left'][m.rot] + '.'); }
+    if (this.tool === 'rotate') return this.info('Tap a module to rotate it.');
+    this.placeAt(x, y);
+  }
+  placeAt(x, y) {
+    const C = MODS[this.sel], st = Module.resolve(C), s = this.ship, g = this.game;
+    if (!DIR4.some(d => s.at(x + d.x, y + d.y))) return this.info('Must touch the ship.');
+    if (st.unique && s.list.some(m => m.stats.key === st.key)) return this.info('Only one ' + st.name + '.');
+    if (g.credits < st.cost) return this.info('Not enough credits.');
+    const m = s.add(new C(x, y, 0)); s.refresh(); g.credits -= st.cost;
+    g.events.emit('module:added', { assembly: s, module: m });
+    this.info(`Placed ${st.name} −$${st.cost}.`); this.game.hud.bt = 0;
+  }
+  cut(m) {
+    const s = this.ship, g = this.game;
+    if (m.has('station')) return this.info('The cockpit is your anchor — it stays.');
+    const before = s.list.length;
+    if (g.atPad()) {
+      const fuel = s.fuel, ore = s.oreTotals(); s.remove(m); s.refresh();
+      const refund = Math.round(m.stats.cost * CFG.SELL_BACK * (m.hp / m.stats.hp)); g.credits += refund; s.redistribute(fuel, ore);
+      g.events.emit('module:removed', { assembly: s, module: m, into: null });
+      const pieces = s.split(g.world);
+      this.info(`Sold ${m.stats.name} to the colony +$${refund}.` + (pieces.length ? ` ${pieces.length} section(s) came loose.` : ''));
+    } else {
+      s.detach(m, g.world); const lost = before - 1 - s.list.length;
+      this.info(`Jettisoned ${m.stats.name}.` + (lost > 0 ? ` The ship split — ${lost} more part(s) drifted off.` : ''));
+    }
+    this.game.hud.bt = 0;
+  }
+  info(t) { this.game.hud.buildInfo(t); }
+  drawOverlay(c, cam) {
+    const s = this.ship, z = cam.zoom, pulse = 0.5 + 0.5 * Math.sin(this.game.time * 5);
+    c.save(); c.translate(s.pos.x - cam.x, s.pos.y - cam.y); c.rotate(s.angle); c.scale(U, U); c.lineWidth = 1 / z / U;
+    if (this.tool === 'place') { c.strokeStyle = `rgba(255,204,26,${0.4 + pulse * 0.5})`; c.fillStyle = `rgba(255,204,26,${0.08 + pulse * 0.08})`; for (const p of this.candidates()) { const x = (p.x - s.com.x) * 16, y = (p.y - s.com.y) * 16; c.fillRect(x - 7, y - 7, 14, 14); c.strokeRect(x - 7, y - 7, 14, 14); } }
+    c.strokeStyle = this.tool === 'remove' ? 'rgba(255,74,58,.8)' : 'rgba(95,208,255,.45)';
+    for (const m of s.list) c.strokeRect((m.gx - s.com.x) * 16 - 8, (m.gy - s.com.y) * 16 - 8, 16, 16);
+    c.restore();
+  }
+}
+
+/* ===== 16. HUD ====================================================== */
+function $(s) { return document.querySelector(s); }
+class HUD {
+  constructor(game) {
+    this.game = game; this.t = 0; this.toastT = 0; this.bt = 0;
+    this.el = { cr: $('#h-cr'), fuel: $('#h-fuel'), hull: $('#h-hull'), cargo: $('#h-cargo'), alt: $('#h-alt'), vel: $('#h-vel'), warp: $('#h-warp'), modes: $('#h-modes'), target: $('#h-target'), sys: $('#h-sys'), toast: $('#toast'), hint: $('#hint'), dbg: $('#dbg'), port: $('#b-port'), tow: $('#b-tow'), build: $('#b-build'), cruise: $('#b-cruise') };
+    this.setupTouch(); this.setupBuild(); this.setupGalaxy(); this.setupPointer();
+    document.querySelectorAll('[data-tap]').forEach(b => b.addEventListener('click', () => this.game.input.tapped.add(b.dataset.tap)));
+  }
+  setupTouch() {
+    const inp = this.game.input, joy = $('#joy'), knob = $('#knob'); let id = null, cx = 0, cy = 0;
+    const move = e => { let dx = (e.clientX - cx) / 55, dy = (e.clientY - cy) / 55; const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; } inp.joy.x = dx; inp.joy.y = dy; knob.style.transform = `translate(${dx * 45}px,${dy * 45}px)`; };
+    joy.addEventListener('pointerdown', e => { e.preventDefault(); id = e.pointerId; joy.setPointerCapture(id); const r = joy.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; move(e); });
+    joy.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
+    const end = e => { if (e.pointerId !== id) return; id = null; inp.joy.x = inp.joy.y = 0; knob.style.transform = ''; };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => joy.addEventListener(ev, end));
+    document.querySelectorAll('[data-act]').forEach(b => {
+      const a = b.dataset.act;
+      b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} inp.held.add(a); inp.tapped.add(a); b.classList.add('on'); });
+      const up = () => { inp.held.delete(a); b.classList.remove('on'); };
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, up));
+    });
+    const enable = () => { document.body.classList.add('touch'); this.game.touch = true; };
+    addEventListener('touchstart', enable, { passive: true, once: true });
+    if (matchMedia('(pointer: coarse)').matches) enable();
+  }
+  /** Wheel + pinch zoom, drag to pan (galaxy), tap (build / galaxy). */
+  setupPointer() {
+    const g = this.game, cv = g.renderer.cv, pts = new Map(); let pinch = 0, dragged = false;
+    const zoomBy = f => { if (g.sm.cur.name === 'galaxy') g.galaxyView.zoom = clamp(g.galaxyView.zoom * f, 0.2, 400); else g.userZoom = clamp(g.userZoom * f, 1e-9, 4); };
+    cv.addEventListener('wheel', e => { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    cv.addEventListener('pointerdown', e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); dragged = false; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
+    cv.addEventListener('pointermove', e => {
+      const p = pts.get(e.pointerId); if (!p) return;
+      if (pts.size === 2) { p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) zoomBy(d / pinch); pinch = d; dragged = true; return; }
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      if (Math.hypot(dx, dy) > 3) dragged = true;
+      if (g.sm.cur.name === 'galaxy' && dragged) { const k = g.renderer.cv.width / innerWidth / g.galaxyView.zoom; g.galaxyView.cx -= dx * k; g.galaxyView.cy -= dy * k; }
+      p.x = e.clientX; p.y = e.clientY;
+    });
+    const up = e => {
+      const had = pts.has(e.pointerId); pts.delete(e.pointerId); if (pts.size < 2) pinch = 0;
+      if (!had || dragged || e.type !== 'pointerup') return;
+      const b = g.renderer.toBuf(e.clientX, e.clientY);
+      if (g.sm.cur.name === 'build') g.build.tap(b.x, b.y);
+      else if (g.sm.cur.name === 'galaxy') { const s = g.galaxyView.pick(b.x, b.y, g.renderer.cv.width, g.renderer.cv.height); if (s) { g.galaxyView.sel = s; this.refreshGalaxy(); } }
+    };
+    ['pointerup', 'pointercancel'].forEach(ev => cv.addEventListener(ev, up));
+  }
+  setupBuild() {
+    const g = this.game, pal = $('#palette');
+    pal.innerHTML = Object.values(MODS).map(C => Module.resolve(C)).filter(s => !s.unique).map(s => `<button data-mod="${s.key}">${s.name}<small>$${s.cost} · ${s.desc}</small></button>`).join('');
+    pal.addEventListener('click', e => { const b = e.target.closest('[data-mod]'); if (!b) return; g.build.sel = b.dataset.mod; this.setTool('place'); const s = Module.resolve(MODS[g.build.sel]); this.buildInfo(`${s.name}: ${s.desc}`); this.bt = 0; });
+    this.tools = { place: $('#t-place'), rotate: $('#t-rotate'), remove: $('#t-remove') };
+    for (const k in this.tools) this.tools[k].addEventListener('click', () => this.setTool(k));
+    $('#t-done').addEventListener('click', () => g.sm.go(g.sm.states.build.prev));
+  }
+  setupGalaxy() {
+    const g = this.game;
+    $('#g-close').onclick = () => g.sm.go(g.sm.states.galaxy.prev);
+    $('#g-here').onclick = () => { g.galaxyView.open(); g.galaxyView.sel = null; this.refreshGalaxy(); };
+    $('#g-jump').onclick = () => { const s = g.galaxyView.sel; if (s && g.jump(s)) g.sm.go(g.sm.states.galaxy.prev); else this.refreshGalaxy(); };
+  }
+  setTool(k) { this.game.build.tool = k; for (const t in this.tools) this.tools[t].classList.toggle('hot', t === k); if (k === 'remove') this.buildInfo(this.game.atPad() ? 'Landed at a colony: cut parts are sold back for 80%.' : 'In flight: cut parts are jettisoned. Cutting the ship in two is allowed.'); }
+  panelFrac() { for (const id of ['#build', '#gal']) { const b = $(id); if (!b.hidden) return b.offsetHeight / innerHeight; } return 0; }
+  buildInfo(t) { $('#binfo').textContent = t; }
+  refreshBuild() {
+    if ((this.bt -= 1) > 0) return; this.bt = 10;
+    const g = this.game, s = g.ship, sp = s.spec, gl = s.gMag || 0, accel = sp.axis.thrust * 1e-3 / s.mass, twr = gl > 1e-7 ? accel / gl : Infinity;
+    const dv = s.deltaV;
+    document.querySelectorAll('[data-mod]').forEach(b => { b.classList.toggle('hot', b.dataset.mod === g.build.sel); b.disabled = Module.resolve(MODS[b.dataset.mod]).cost > g.credits; });
+    $('#bstats').innerHTML = `$<b>${g.credits | 0}</b> · mass <b>${s.mass.toFixed(1)} t</b> · accel <b>${(accel * 1000).toFixed(1)} m/s²</b> · lift here <b style="color:${twr < 1.05 ? 'var(--red)' : 'var(--gold)'}">${isFinite(twr) ? twr.toFixed(2) + '×g' : '∞'}</b> · Δv <b>${dv.toFixed(2)} km/s</b> · cruise <b>${sp.cruiseAxis.thrust} kN</b> · jump <b>${sp.jumpRating ? s.jumpRange.toFixed(1) + ' ly' : '—'}</b> · cargo <b>${sp.oreCap}</b>`;
+  }
+  showBuild(on) { $('#build').hidden = !on; if (on) { this.setTool('place'); this.bt = 0; this.refreshBuild(); this.buildInfo('The ship keeps flying while you build. Tap a glowing cell to place, tap a part to rotate it.'); } }
+  showGalaxy(on) { $('#gal').hidden = !on; if (on) this.refreshGalaxy(); }
+  refreshGalaxy() {
+    const g = this.game, cur = g.world.system.rec, s = g.galaxyView.sel, ship = g.ship;
+    const range = ship.spec.jumpRating ? ship.jumpRange : 0;
+    if (!s) {
+      $('#ginfo').innerHTML = `You are in <b>${esc(cur.key)}</b> · jump range <b>${range ? range.toFixed(1) + ' ly' : 'no jump drive'}</b> · drag to pan, pinch or wheel to zoom, tap a star.`;
+      $('#gtok').textContent = 'Your token: ' + ship.token; $('#g-jump').disabled = true; return;
+    }
+    const d = Galaxy.dist(s, cur), fuel = g.jumpFuel(d), check = g.jumpCheck(s);
+    $('#ginfo').innerHTML = `<b>${esc(s.key)}</b> · class ${esc(s.cls)} · <b>${d.toFixed(2)} ly</b> · fuel <b>${fuel.toFixed(0)}</b>${g.db.systems.has(s.key) ? ' · visited' : ''}${check === true ? '' : ' · <span style="color:var(--red)">' + esc(check) + '</span>'}`;
+    $('#gtok').textContent = 'Star token: ' + Coord.encode(g.galaxy, s, { x: 0, y: 0 });
+    $('#g-jump').disabled = check !== true;
+  }
+  showDock(on) { $('#dock').hidden = !on; if (on) this.renderDock(); }
+  renderDock() {
+    const g = this.game, o = g.dockColony(), s = g.ship, ore = s.oreTotals(), L = CFG.COLONY_LEVELS;
+    if (!o) return;
+    const next = L[Math.min(o.level + 1, L.length - 1)], prev = L[o.level], pct = o.level >= L.length - 1 ? 100 : (o.progress - prev) / (next - prev) * 100;
+    const bonus = 1 + o.level * 0.05, fuelNeed = Math.max(0, s.spec.fuelCap - s.fuel), fuelCost = Math.ceil(fuelNeed * CFG.FUEL_PRICE);
+    const dmg = s.list.reduce((a, m) => a + (m.stats.hp - m.hp), 0), repCost = Math.ceil(dmg * CFG.REPAIR_PRICE);
+    const rows = Object.keys(ore).map(k => { const n = ore[k] | 0, unit = CFG.PRICES[k] * o.mult[k] * bonus, val = Math.floor(n * unit); return `<span>${CFG.ORE_NAMES[k]} × ${n} <small>@ $${unit.toFixed(1)}</small></span><span>$${val}</span><button data-sell="${k}" ${n ? '' : 'disabled'}>SELL</button>`; }).join('');
+    $('#dockcard').innerHTML = `
+      <h1>${esc(o.name.toUpperCase())}</h1>
+      <p>${esc(o.planet.name)} · ${esc(o.planet.biome.name)} · ${esc(g.world.system.key)} · Colony level ${o.level}</p>
+      <div class="prog"><i style="width:${clamp(pct, 0, 100)}%"></i></div>
+      <p>${o.level >= L.length - 1 ? 'The colony is fully grown.' : `Deliver ${Math.ceil(next - o.progress)} more iron or ice to reach level ${o.level + 1}. Each level adds 5% to prices here.`}</p>
+      <h2>MARKET</h2><div class="grid">${rows}</div>
+      <div class="btns"><button data-sell="all" class="hot" ${s.oreTotal >= 1 ? '' : 'disabled'}>SELL ALL</button></div>
+      <h2>SERVICES · $${g.credits | 0}</h2>
+      <div class="btns"><button id="d-fuel" ${fuelNeed < 1 ? 'disabled' : ''}>REFUEL $${fuelCost}</button><button id="d-rep" ${repCost < 1 ? 'disabled' : ''}>REPAIR $${repCost}</button><button id="d-go" class="hot">LAUNCH</button></div>`;
+    $('#dockcard').querySelectorAll('[data-sell]').forEach(b => b.onclick = () => g.sell(b.dataset.sell));
+    $('#d-fuel').onclick = () => g.refuel(); $('#d-rep').onclick = () => g.repair(); $('#d-go').onclick = () => g.sm.go('pilot');
+  }
+  toast(msg) { this.el.toast.textContent = msg; this.toastT = 3; }
+  update(dt) {
+    this.toastT -= dt; if (this.toastT <= 0) this.el.toast.textContent = '';
+    if ((this.t -= dt) > 0) return; this.t = 0.1;
+    const g = this.game, s = g.ship, e = this.el, w = g.world, ref = w.dominant(s.pos), near = w.nearestSurface(s.pos, s);
+    e.cr.textContent = '$' + String(Math.floor(g.credits)).padStart(6, '0');
+    e.fuel.style.width = (s.spec.fuelCap ? s.fuel / s.spec.fuelCap * 100 : 0) + '%';
+    const hp = s.hp / Math.max(1, s.spec.hpMax); e.hull.style.width = hp * 100 + '%'; e.hull.style.background = hp < 0.4 ? 'var(--red)' : 'var(--green)';
+    e.cargo.textContent = `${s.oreTotal | 0}/${s.spec.oreCap}`;
+    e.alt.textContent = fmtDist(Math.max(0, near.d - (near.body instanceof Planet ? s.spec.bottom : 0)));
+    const vref = near.body && near.d < 50 ? near.body : ref, sp = Math.hypot(s.vel.x - vref.vel.x, s.vel.y - vref.vel.y);   // speed relative to whatever is close
+    e.vel.textContent = fmtSpeed(sp);
+    e.vel.style.color = !s.landed && near.d < 2 && near.body instanceof Planet && sp > s.spec.safeLand ? 'var(--red)' : '';
+    const ap = g.autopilot, maxW = CFG.WARPS[g.maxWarpIndex()];
+    e.warp.textContent = `WARP ×${w.warp}` + (maxW > w.warp ? '' : ' (max here)') + (s.inWell ? ' · in well' : ' · open space');
+    e.modes.textContent = (s.cruiseMode ? 'CRUISE · ' : '') + (s.assist ? 'ASSIST' : 'NO ASSIST') + ' · AUTO ' + ap.mode.toUpperCase() + (ap.mode !== 'off' && ap.phase ? ' ' + ap.phase : '');
+    e.cruise.classList.toggle('on', s.cruiseMode);
+    if (g.target) { const d = V.dist(s.pos, g.target.pos), rv = Math.hypot(s.vel.x - g.target.vel.x, s.vel.y - g.target.vel.y); e.target.textContent = `${g.target.targetName ? g.target.targetName() : g.target.name} ${fmtDist(d)} · ${fmtSpeed(rv)}`; }
+    else e.target.textContent = g.touch ? 'TGT: pick target' : 'TAB: pick target';
+    e.sys.textContent = `${w.system.key} · near ${ref.name}`;
+    e.hint.textContent = g.sm.cur.hint(); e.hint.hidden = !e.hint.textContent;
+    const fl = !!g.sm.cur.flight;
+    e.build.hidden = !fl; e.port.hidden = !(g.atPad() && fl);
+    e.tow.hidden = !(fl && !g.atPad() && (s.fuel < 0.5 || s.spec.axis.thrust <= 0 || g.crew.host !== s));
+    if (g.debug) e.dbg.textContent = `fps ${g.fps | 0}  substeps ${g.lastSteps}  dt ${g.lastDt.toExponential(2)} s\nstate ${g.sm.cur.name}  t ${w.time.toFixed(1)} s\nsystem ${w.system.key}  near ${ref.name}\npos km ${s.pos.x.toFixed(3)}, ${s.pos.y.toFixed(3)}\nvel rel ${fmtSpeed(sp)}  g ${(s.gMag * 1000).toExponential(2)} m/s²\nmass ${s.mass.toFixed(2)} t  I ${s.inertia.toExponential(2)}\nparked ${!!s.parked}  landed ${s.landed}\nbodies ${w.system.bodies.length}  rocks live ${w.activeRocks.length}  free ${w.free.length}\nTOKEN ${s.token}`;
+  }
+}
+
+/* ===== 17. GAME ===================================================== */
+class Game {
+  constructor() {
+    this.events = new Events(); this.input = new Input(); this.renderer = new Renderer(); this.camera = new Camera();
+    this.crew = new Crew(); this.autopilot = new Autopilot(); this.build = new Builder(this); this.galaxyView = new GalaxyView(this);
+    this.sm = new StateMachine().add(new PilotState(this)).add(new WalkState(this)).add(new DockState(this)).add(new BuildState(this)).add(new GalaxyState(this));
+    this.debug = false; this.mapLevel = 0; this.userZoom = 1; this.touch = false; this.warpIndex = 0;
+    this.time = 0; this.acc = 0; this.last = 0; this.fps = 60; this.lastSteps = 0; this.lastDt = CFG.DT; this.started = false;
+    this.wireEvents();
+    this.newGame('attract', null);
+    this.hud = new HUD(this);
+    this.sm.go('pilot');
+    requestAnimationFrame(t => this.frame(t));
+  }
+  wireEvents() {
+    this.events.on('assembly:split', ({ from, pieces }) => { const c = this.crew; if (c.host === from && !from.walkable(c.x, c.y)) { const p = pieces.find(p => p.walkable(c.x, c.y)); if (p) { c.board(p); this.hud.toast('Your section broke away from the ship!'); } } });
+    this.events.on('module:removed', ({ assembly, into }) => { const c = this.crew; if (into && c.host === assembly && into.walkable(c.x, c.y)) { c.board(into); this.hud.toast('You were standing in that section…'); } });
+  }
+  /** Fresh game, or a loaded save (db). */
+  newGame(seedText, db) {
+    if (this.renderer) this.renderer.vec.clear();
+    const seed = db ? db.seed : hashString(seedText || 'void');
+    this.seedText = db && db.player ? db.player.seedText : seedText;
+    this.galaxy = new Galaxy(seed);
+    this.db = db || new GalaxyDB(seed);
+    this.world = new World(this.galaxy, this.events);
+    this.world.time = this.db.time || 0;
+    const P = this.db.player, rec = P && this.galaxy.byKey.get(P.sys) || this.galaxy.home;
+    this.world.loadSystem(rec); this.db.apply(this.world);
+    this.credits = P ? P.credits : CFG.START_CREDITS;
+    this.ship = P ? Assembly.fromString(P.mods) : Assembly.starter(); this.ship.name = 'Your ship';
+    this.design = P ? P.design : this.ship.serialize();
+    this.world.add(this.ship);
+    this.target = null; this.autopilot.set('off'); this.warpIndex = 0; this.world.warp = 1; this.mapLevel = 0;
+    if (P && P.rel) {
+      const par = this.world.system.find(P.rel) || this.world.system.star, s = this.ship;
+      s.refresh(); s.angle = P.a; s.pos = { x: par.pos.x + P.x, y: par.pos.y + P.y }; s.vel = { x: par.vel.x + P.vx, y: par.vel.y + P.vy };
+      if (P.park) s.park(par);
+    } else this.placeOnPad(this.world.system.colonies[0]);
+    this.crew.board(this.ship); const c = this.ship.cockpit; if (c) this.crew.placeAt(c);
+  }
+  start(seedText, db) {
+    this.newGame(seedText, db);
+    this.started = true; this.input.reset(); this.sm.go('pilot');
+    const col = this.world.system.colonies[0];
+    this.hud.toast(db ? 'Welcome back — ' + this.world.system.key : `Welcome to ${col ? col.name : this.world.system.key}`);
+    this.save();
+  }
+  placeOnPad(col) {
+    const s = this.ship; if (!col) return;
+    const n = col.normal, pad = col.padPos;
+    s.refresh(); s.unpark();
+    s.angle = Math.atan2(n.x, -n.y);
+    s.pos = { x: pad.x + n.x * (s.spec.bottom + 0.0005), y: pad.y + n.y * (s.spec.bottom + 0.0005) };
+    s.vel = { ...col.planet.vel }; s.angVel = 0;
+    s.park(col.planet); s.landed = true;
+    for (const b of this.world.free) if (b instanceof Assembly && b !== s && V.dist(b.pos, pad) < 0.2) b.alive = false;
+  }
+  dockColony() { return this.world.system.colonies.find(c => this.ship.landed && c.isNear(this.ship.pos)) || null; }
+  atPad() { return !!this.dockColony(); }
+
+  // ---- time warp
+  maxWarpIndex() {
+    const s = this.ship, w = this.world;
+    if (s.parked) return CFG.WARPS.length - 1;
+    const near = w.nearestSurface(s.pos, s).d;
+    let lim = near < 5 ? 0 : near < 200 ? 1 : near < 5000 ? 2 : near < 50000 ? 3 : 4;
+    if (s.chemFiring) lim = Math.min(lim, 1);
+    return lim;
+  }
+  /** Largest safe sub-step: a fraction of the local orbital timescale and of the time to the nearest surface. */
+  dtMax() {
+    const s = this.ship, w = this.world;
+    if (s.parked) return 600;
+    const g = Math.max(1e-12, s.gMag), ref = w.dominant(s.pos), r = Math.max(1, V.dist(s.pos, ref.pos));
+    let dt = clamp(0.004 * Math.sqrt(r / g), CFG.DT, 120);
+    const near = w.nearestSurface(s.pos, s), nb = near.body, v = Math.hypot(s.vel.x - (nb ? nb.vel.x : 0), s.vel.y - (nb ? nb.vel.y : 0)) + 1e-6;
+    return Math.min(dt, Math.max(CFG.DT, 0.1 * near.d / v));
+  }
+  setWarp(i) {
+    const max = this.maxWarpIndex(); const want = clamp(i, 0, CFG.WARPS.length - 1);
+    this.warpIndex = Math.min(want, max);
+    if (want > max) this.hud.toast(`Warp limited to ×${CFG.WARPS[max]} here`);
+    this.world.warp = CFG.WARPS[this.warpIndex];
+  }
+
+  fly(manual, dt) {
+    const ship = this.ship, ap = this.autopilot, w = this.world;
+    let cmd = null;
+    if (manual && manual.brake) cmd = ap.stopCmd(ship, w, dt);
+    else if (manual) {
+      cmd = manual;
+      if (ap.mode !== 'off') { ap.set('off'); this.hud.toast('Autopilot off'); }
+      if (w.warp > 1) { if (manual.turn) ship.angle = wrapAngle(ship.angle + manual.turn * 2 * dt / w.warp); cmd = { L: manual.L, Q: 0 }; }
+    }
+    else if (ap.mode !== 'off') { cmd = ap.update(ship, w, this.target, dt); if (ap.arrived) { ap.arrived = false; this.hud.toast('Autopilot: landed'); } }
+    if (!cmd) cmd = { L: { x: 0, y: 0 }, Q: ship.assist ? ship.rateCmd(0) : 0 };
+    if (cmd.snap != null && !ship.parked) ship.angle = wrapAngle(cmd.snap);
+    ship.allocate(cmd.L, cmd.Q);
+  }
+  cycleTarget() {
+    const s = this.ship, w = this.world;
+    const pool = [...w.system.colonies, ...w.system.bodies.filter(b => !(b instanceof Star)), ...w.activeRocks, ...w.free.filter(b => b !== s)];
+    for (const f of w.system.fields) if (!f.active) pool.push(...f.rocks.filter(r => r.alive));
+    const near = [...new Set(pool)].sort((a, b) => V.dist(a.pos, s.pos) - V.dist(b.pos, s.pos)).slice(0, 10), i = near.indexOf(this.target);
+    this.target = near[(i + 1) % near.length] || null;
+    if (this.target) this.hud.toast('Target: ' + (this.target.targetName ? this.target.targetName() : this.target.name));
+  }
+  cycleAutopilot() {
+    const ap = this.autopilot, order = ['off', 'stop', 'approach'];
+    let next = order[(order.indexOf(ap.mode) + 1) % order.length];
+    if (next === 'approach' && !this.target) next = 'off';
+    if (next === 'stop' && this.ship.landed) next = this.target ? 'approach' : 'off';
+    ap.set(next);
+    this.hud.toast(next === 'off' ? 'Autopilot off' : next === 'stop' ? 'Autopilot: kill velocity & hold' : 'Autopilot: approach ' + (this.target.targetName ? this.target.targetName() : this.target.name));
+  }
+  toggleCruise() {
+    const s = this.ship;
+    if (!s.spec.cruiseAxis.thrust) { this.hud.toast('No cruise drive fitted (build one)'); return; }
+    s.cruiseMode = !s.cruiseMode;
+    this.hud.toast(s.cruiseMode ? (s.inWell ? 'Cruise armed — engages outside the gravity well' : 'Cruise drive on') : 'Cruise drive off');
+  }
+  // ---- jumping
+  jumpFuel(dLy) { return dLy * CFG.JUMP_FUEL_PER_LY * this.ship.mass / 30; }
+  jumpCheck(star) {
+    const s = this.ship, cur = this.world.system.rec;
+    if (star === cur) return 'you are here';
+    if (!s.spec.jumpRating) return 'no jump drive';
+    const d = Galaxy.dist(star, cur);
+    if (d > s.jumpRange) return 'out of range';
+    if (s.inWell || s.parked) return 'leave the gravity well first';
+    if (s.fuel < this.jumpFuel(d)) return 'not enough fuel';
+    return true;
+  }
+  jump(star) {
+    const ok = this.jumpCheck(star); if (ok !== true) { this.hud.toast('Cannot jump: ' + ok); return false; }
+    const s = this.ship, d = Galaxy.dist(star, this.world.system.rec);
+    s.drainFuel(this.jumpFuel(d));
+    this.db.capture(this.world, s);
+    this.renderer.vec.clear();
+    this.world.loadSystem(star); this.db.apply(this.world);
+    // arrive in open space just outside the star's well, on the side of the colony world (or the first planet)
+    const sys = this.world.system, S = sys.star, aim = (sys.colonies[0] && sys.colonies[0].planet) || sys.bodies.find(b => b instanceof Planet) || S;
+    const r = Math.max(S.wellR * 1.3, S.radius * 30), dirA = aim === S ? 0 : Math.atan2(aim.pos.y - S.pos.y, aim.pos.x - S.pos.x);
+    let px = S.pos.x + Math.cos(dirA) * r, py = S.pos.y + Math.sin(dirA) * r;
+    if (aim !== S) { const da = V.dist({ x: px, y: py }, aim.pos); if (da < aim.wellR * 1.3) { const k = aim.wellR * 1.3 / (da || 1); px = aim.pos.x + (px - aim.pos.x) * k; py = aim.pos.y + (py - aim.pos.y) * k; } }
+    const rr = Math.hypot(px - S.pos.x, py - S.pos.y), vc = Math.sqrt(CFG.G * S.mass / rr), th = Math.atan2(py - S.pos.y, px - S.pos.x);
+    s.unpark(); s.pos = { x: px, y: py }; s.vel = { x: S.vel.x - Math.sin(th) * vc, y: S.vel.y + Math.cos(th) * vc }; s.angVel = 0;
+    this.world.add(s); this.crew.board(s); s.cruiseMode = false;
+    this.target = sys.colonies[0] || null; this.autopilot.set('off'); this.setWarp(0);
+    const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = 0; }));
+    this.events.emit('jump', { to: star });
+    this.hud.toast(`Jumped ${d.toFixed(1)} ly to ${star.key}` + (sys.colonies[0] ? ' — colony detected' : ''));
+    this.save();
+    return true;
+  }
+  sell(kind) {
+    const o = this.dockColony(), s = this.ship; if (!o) return;
+    const bonus = 1 + o.level * 0.05; let earned = 0, delivered = 0;
+    for (const k of kind === 'all' ? ['iron', 'ice', 'plat'] : [kind]) { const n = s.takeOre(k); earned += n * CFG.PRICES[k] * o.mult[k] * bonus; if (k !== 'plat') delivered += n; }
+    this.credits += Math.floor(earned); s.cargoFull = false;
+    if (o.deliver(delivered)) { this.hud.toast(`${o.name} grew to level ${o.level}!`); this.events.emit('colony:level', { colony: o }); }
+    else if (earned) this.hud.toast(`Sold for $${Math.floor(earned)}`);
+    this.hud.renderDock(); this.save();
+  }
+  refuel() { const s = this.ship, need = s.spec.fuelCap - s.fuel, afford = Math.min(need, this.credits / CFG.FUEL_PRICE); if (afford <= 0) return; s.addFuel(afford); this.credits = Math.max(0, this.credits - Math.ceil(afford * CFG.FUEL_PRICE)); this.hud.renderDock(); this.save(); }
+  repair() { for (const m of this.ship.list) { const need = m.stats.hp - m.hp; if (need <= 0) continue; const can = Math.min(need, this.credits / CFG.REPAIR_PRICE); m.hp += can; this.credits = Math.max(0, this.credits - can * CFG.REPAIR_PRICE); if (can < need) break; } this.hud.renderDock(); this.save(); }
+  /** Land at a colony in this system, or go home if there is none. */
+  goToNearestColony() {
+    let col = this.world.system.colonies[0];
+    if (!col) { this.db.capture(this.world, this.ship); this.renderer.vec.clear(); this.world.loadSystem(this.galaxy.home); this.db.apply(this.world); this.world.add(this.ship); col = this.world.system.colonies[0]; }
+    this.placeOnPad(col);
+  }
+  tow() {
+    if (this.credits < CFG.TOW_PRICE) { this.hud.toast('Not enough credits for a tow'); return; }
+    this.credits -= CFG.TOW_PRICE; this.autopilot.set('off'); this.setWarp(0);
+    this.goToNearestColony(); this.ship.addFuel(this.ship.spec.fuelCap * 0.2);
+    this.crew.board(this.ship); const c = this.ship.cockpit; if (c) this.crew.placeAt(c);
+    this.sm.go('pilot'); this.hud.toast('Towed to the nearest colony. 20% fuel included.');
+  }
+  respawn() {
+    this.credits = Math.max(0, this.credits - 150);
+    this.ship.name = 'Derelict';
+    this.ship = Assembly.fromString(this.design.split(';').map(r => { const p = r.split(','); return [p[0], p[1], p[2], p[3], 0, 9999, 0, 0, 0].join(','); }).join(';'));
+    this.ship.name = 'Your ship'; this.ship.addFuel(this.ship.spec.fuelCap * 0.5);
+    this.world.add(this.ship); this.autopilot.set('off'); this.setWarp(0);
+    this.goToNearestColony();
+    this.crew.board(this.ship); const c = this.ship.cockpit; if (c) this.crew.placeAt(c);
+    this.sm.go('pilot'); this.hud.toast('Ship lost! Insurance rebuilt it at the nearest colony (−$150, cargo lost).');
+  }
+
+  step(dt) {
+    const inp = this.input, st = this.sm.cur;
+    if (inp.hit('debug')) { this.debug = !this.debug; this.hud.el.dbg.hidden = !this.debug; }
+    if (st.flight) {
+      if (inp.hit('map')) { this.mapLevel = (this.mapLevel + 1) % 3; this.userZoom = 1; }
+      if (inp.hit('target')) this.cycleTarget();
+      if (inp.hit('auto')) this.cycleAutopilot();
+      if (inp.hit('assist')) { this.ship.assist = !this.ship.assist; this.hud.toast('Rotation assist ' + (this.ship.assist ? 'on' : 'off')); }
+      if (inp.hit('cruise')) this.toggleCruise();
+      if (inp.hit('warpUp')) this.setWarp(this.warpIndex + 1);
+      if (inp.hit('warpDown')) this.setWarp(this.warpIndex - 1);
+      if (inp.hit('build')) { this.mapLevel = 0; this.sm.go('build'); return; }
+      if (inp.hit('galaxy')) { this.sm.go('galaxy'); return; }
+      if (inp.hit('port') && this.atPad()) { this.setWarp(0); this.sm.go('dock'); return; }
+      if (inp.hit('tow')) this.tow();
+    }
+    this.sm.cur.update(dt);
+    if (this.sm.cur.paused) return;
+    const wasLanded = this.ship.landed;
+    this.world.step(dt);
+    if (this.target && !this.target.alive) this.target = null;
+    if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
+    if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
+    if (this.ship.dead || !this.ship.hasHelm) this.respawn();
+    this.time += dt / this.world.warp;
+  }
+  frame(ts) {
+    const real = Math.min(0.25, (ts - (this.last || ts)) / 1000); this.last = ts;
+    if (real > 0) this.fps = lerp(this.fps, 1 / real, 0.05);
+    let steps = 0;
+    if (this.started) {
+      if (this.warpIndex > this.maxWarpIndex()) this.setWarp(this.maxWarpIndex());
+      const warp = this.world.warp;
+      if (warp === 1 || this.sm.cur.paused) {
+        this.acc += real;
+        while (this.acc >= CFG.DT && steps < 5) { this.step(CFG.DT); this.acc -= CFG.DT; steps++; }
+        if (steps === 5) this.acc = 0;
+        this.lastDt = CFG.DT;
+      } else {
+        let T = real * warp; const dtMax = this.dtMax(); let n = Math.ceil(T / dtMax);
+        if (n > CFG.MAX_SUBSTEPS) { n = CFG.MAX_SUBSTEPS; T = n * dtMax; }
+        const dt = T / n; this.lastDt = dt;
+        for (let i = 0; i < n && this.world.warp === warp; i++) { this.step(dt); steps++; }
+      }
+      if (steps) this.input.endFrame();
+    } else this.time += real;
+    this.lastSteps = steps;
+    this.camera.update(this, real, this.renderer.cv.width, this.renderer.cv.height);
+    this.renderer.render(this);
+    this.hud.update(real);
+    requestAnimationFrame(t => this.frame(t));
+  }
+  save() {
+    if (!this.started) return '';
+    const s = this.ship, w = this.world;
+    if (this.atPad()) this.design = s.serialize();
+    this.db.capture(w, s);
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design };
+    const xml = this.db.toXML();
+    try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
+    return xml;
+  }
+}
+
+/* ===== BOOT ========================================================= */
+function boot(hot) {
+  const game = new Game();
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS };
+  let saved = null;
+  try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
+  const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
+  rand();
+  if (saved && saved.player) { $('#s-cont').hidden = false; $('#s-cont').textContent = 'CONTINUE · ' + (saved.player.seedText || saved.seed); }
+  const go = db => { $('#start').hidden = true; game.start(seedEl.value.trim(), db); };
+  $('#s-new').onclick = () => go(null);
+  $('#s-cont').onclick = () => go(saved);
+  $('#s-rand').onclick = rand;
+  seedEl.addEventListener('keydown', e => { if (e.key === 'Enter') go(null); });
+  setInterval(() => game.save(), 20000);
+  window.claude?.hot?.snapshot?.(() => game.started ? { xml: game.save() } : null);
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? null);
+}
+</script>
+
+</body></html>
