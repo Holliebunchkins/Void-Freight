@@ -160,6 +160,8 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
   <button id="b-lrot" class="lock" data-tap="lockRot" title="Y: keep the nose on the target">ROT LOCK</button>
   <button id="b-lmove" class="lock" data-tap="lockMove" title="U: fly toward the target">MOVE LOCK</button>
   <button id="b-auto" class="hot wide" data-tap="auto" title="T: both locks — full autopilot">AUTOPILOT</button>
+  <button id="b-grav" class="lock" data-tap="gravLock" title="K: ignore gravity, fly straight">GRAV LOCK</button>
+  <button id="b-lorb" class="lock" data-tap="lockOrbit" title="O: orbit a planet / match a target's velocity">ORBIT LOCK</button>
   <button id="b-tgt" class="wide" data-tap="target" title="TAB: next target">TARGET</button>
   <div class="grp">Systems</div>
   <button data-tap="warpDown">WARP −</button>
@@ -238,6 +240,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
       <div><b>G</b> galaxy map + jump</div>
       <div><b>TAB</b> target · <b>T</b> full autopilot</div>
       <div><b>Y</b> rotation lock · <b>U</b> move lock</div>
+      <div><b>K</b> gravity lock · <b>O</b> orbit lock</div>
       <div><b>M</b> map · <b>wheel</b> zoom</div>
       <div><b>R</b> rotation assist</div>
       <div><b>P</b> spaceport (landed)</div>
@@ -373,7 +376,7 @@ class Events {
 const BIND = {
   up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   strafeL: ['KeyQ'], strafeR: ['KeyE'], laser: ['Space'], brake: ['KeyX'],
-  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], target: ['Tab'], map: ['KeyM'],
+  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], target: ['Tab'], map: ['KeyM'],
   port: ['KeyP'], debug: ['Backquote'], build: ['KeyB'], galaxy: ['KeyG'], cruise: ['KeyC'],
   warpUp: ['Period'], warpDown: ['Comma'], tow: [],
 };
@@ -1355,7 +1358,7 @@ class World {
     for (const b of this.free) {
       b.force.x = b.force.y = 0; b.torque = 0;
       const g = this.gravityAt(b.pos); b.gMag = Math.hypot(g.x, g.y); b.inWell = b.gMag > CFG.WELL_G;
-      if (!b.parked) b.applyForce(g.x * b.mass, g.y * b.mass);
+      if (!b.parked && !b.gravLock) b.applyForce(g.x * b.mass, g.y * b.mass);   // gravity lock: this body ignores gravity
     }
     for (const b of this.free) b.preStep(dt, this);
     for (const b of this.free) b.integrate(dt);
@@ -1514,10 +1517,10 @@ class Autopilot {
    * Both on = full autopilot: it turns AND burns to reach and match the target (or land on a pad).
    * hold — kill velocity and hold position (no target needed).
    */
-  constructor() { this.rot = false; this.move = false; this.hold = false; this.phase = ''; this.detour = false; this.arrived = false; this.noRot = false; }
-  get mode() { return this.hold ? 'stop' : this.rot && this.move ? 'approach' : this.rot ? 'face' : this.move ? 'translate' : 'off'; }
-  get label() { return { stop: 'HOLD', approach: 'FULL', face: 'ROT LOCK', translate: 'MOVE LOCK', off: 'OFF' }[this.mode]; }
-  set(mode) { this.hold = mode === 'stop'; this.rot = this.move = mode === 'approach'; this.phase = ''; }
+  constructor() { this.rot = false; this.move = false; this.orbit = false; this.orbitR = 0; this.hold = false; this.phase = ''; this.detour = false; this.arrived = false; this.noRot = false; }
+  get mode() { return this.hold ? 'stop' : this.orbit ? 'orbit' : this.rot && this.move ? 'approach' : this.rot ? 'face' : this.move ? 'translate' : 'off'; }
+  get label() { return { stop: 'HOLD', orbit: this.rot ? 'ORBIT + ROT' : 'ORBIT LOCK', approach: 'FULL', face: 'ROT LOCK', translate: 'MOVE LOCK', off: 'OFF' }[this.mode]; }
+  set(mode) { this.hold = mode === 'stop'; this.rot = this.move = mode === 'approach'; this.orbit = false; this.phase = ''; }
   /** Angle that points the main engine axis's "forward" at a world point. */
   faceAngle(ship, p) { const ax = ship.spec.axis.thrust > 0 ? ship.spec.axis : { x: 0, y: -1 }; return Math.atan2(p.y - ship.pos.y, p.x - ship.pos.x) - Math.atan2(ax.y, ax.x); }
   angleCmd(ship, a) {
@@ -1533,7 +1536,7 @@ class Autopilot {
    * both are falling together. Under warp, attitude snaps (returned as `snap`).
    */
   steer(ship, world, dv, dt, refPos, feed) {
-    const gs = world.gravityAt(ship.pos), gt = feed || (refPos ? world.gravityAt(refPos) : { x: 0, y: 0 }), kv = Math.min(1.4, 0.35 / dt);
+    const gs = ship.gravLock ? { x: 0, y: 0 } : world.gravityAt(ship.pos), gt = feed || (refPos ? world.gravityAt(refPos) : { x: 0, y: 0 }), kv = Math.min(1.4, 0.35 / dt);
     const g = { x: gs.x - gt.x, y: gs.y - gt.y };
     const ax = (dv.x - ship.vel.x) * kv - g.x, ay = (dv.y - ship.vel.y) * kv - g.y;
     const am = Math.hypot(ax, ay), axis = ship.activeAxis();
@@ -1569,9 +1572,9 @@ class Autopilot {
       }
     }
     const rx = gx - sx, ry = gy - sy, d = Math.hypot(rx, ry) || 1e-9, axis = ship.activeAxis();
-    const a = Math.max(1e-6, axis.thrust * 1e-3 / ship.mass * 0.4);
+    const a = Math.max(1e-6, axis.thrust * 1e-3 / ship.mass * (ship.gravLock ? 0.6 : 0.4));
     const closing = Math.max(0, ((ship.vel.x - gvx) * rx + (ship.vel.y - gvy) * ry) / (Math.hypot(rx, ry) || 1));
-    const cap = Math.max(closing, ship.cruiseMode && !ship.inWell ? Math.max(1, ship.deltaV * 0.45) : clamp(ship.deltaV * 0.4, 0.15, 4));   // keep fuel to brake, but never brake early
+    const cap = Math.max(closing, ship.gravLock ? Math.max(1, ship.deltaV * 0.45) : ship.cruiseMode && !ship.inWell ? Math.max(1, ship.deltaV * 0.45) : clamp(ship.deltaV * 0.4, 0.15, 4));   // no gravity to fight: spend half the Δv on speed   // keep fuel to brake, but never brake early
     const vmax = Math.min(cap, Math.sqrt(2 * a * Math.max(0, d + extra - gStop)));
     const dv = { x: gvx + rx / d * vmax, y: gvy + ry / d * vmax };
     const near = world.nearestSurface(ship.pos, ship);
@@ -1591,6 +1594,18 @@ class Autopilot {
     if (this.mode === 'off') return null;
     if (this.mode === 'stop') { if (ship.landed) { this.set('off'); return null; } this.phase = 'hold'; return this.stopCmd(ship, world, dt); }
     if (!target || !target.alive || target === ship) { this.set('off'); return null; }
+    if (this.orbit) {   // orbit lock: circle a planet/moon, or match a small target's velocity
+      const warped = world.warp > 1, run = () => { const B = Autopilot.orbitBody(target); return B ? this.orbitHold(ship, world, B, dt) : this.matchVel(ship, world, target, dt); };
+      const B = Autopilot.orbitBody(target);
+      if (B && this.rot) {   // about to hit it? braking beats aiming: take the helm until safe
+        const rx = ship.pos.x - B.pos.x, ry = ship.pos.y - B.pos.y, r = Math.hypot(rx, ry), vin = -((ship.vel.x - B.vel.x) * rx + (ship.vel.y - B.vel.y) * ry) / r, a = Math.max(1e-6, ship.spec.axis.thrust * 1e-3 / ship.mass);
+        if (vin > 0 && vin * vin / (2 * a) > (r - B.radius) * 0.6) { const c = run(); this.phase = 'impact risk · braking'; return c; }
+      }
+      if (!this.rot) return run();
+      this.noRot = true; let c; try { c = run(); } finally { this.noRot = false; }
+      const a = this.faceAngle(ship, target.pos);
+      return { L: c.L, Q: warped ? 0 : this.angleCmd(ship, a), snap: warped && !ship.parked ? a : null };
+    }
     if (this.rot && !this.move) {   // rotation lock: just keep the nose on the target
       const a = this.faceAngle(ship, target.pos), warped = world.warp > 1;
       this.phase = Math.abs(wrapAngle(a - ship.angle)) < 0.02 ? 'locked' : 'turning';
@@ -1606,7 +1621,7 @@ class Autopilot {
     const cruiseStop = this.manageCruise(ship, world, target);
     if (!cruiseStop) {   // same planet as the target? fly orbits, not straight lines
       const B = target.isPad ? target.planet : target instanceof Asteroid ? target.orbit.parent : null;
-      if (B && !(B instanceof Star) && world.dominant(ship.pos) === B) {
+      if (B && !(B instanceof Star) && !ship.gravLock && world.dominant(ship.pos) === B) {   // gravity locked: fly straight instead
         const rv = Math.hypot(ship.vel.x - target.vel.x, ship.vel.y - target.vel.y), a = Math.max(1e-6, ship.spec.axis.thrust * 1e-3 / ship.mass * 0.5);
         if (V.dist(ship.pos, target.pos) > rv * rv / (2 * a) * 1.5 + 25) return this.orbitFollow(ship, world, B, target, dt);
       }
@@ -1639,6 +1654,25 @@ class Autopilot {
     const gB = world.gravityAt(B.pos), cen = vt * vt / r;
     this.phase = Math.abs(ahead) > 0.05 ? 'phasing orbit' : 'closing';
     return this.steer(ship, world, dv, dt, null, { x: gB.x - ux * cen, y: gB.y - uy * cen });
+  }
+  /** A target big enough to orbit (planet or moon; a colony means its planet). */
+  static orbitBody(t) { const B = t.isPad ? t.planet : t; return B instanceof Planet && B.gravitySource ? B : null; }
+  /** Circular orbit around B at the radius you locked at (real gravity does the work; we trim). */
+  orbitHold(ship, world, B, dt) {
+    const mu = CFG.G * B.mass, rx = ship.pos.x - B.pos.x, ry = ship.pos.y - B.pos.y, r = Math.hypot(rx, ry), ux = rx / r, uy = ry / r;
+    const h = rx * (ship.vel.y - B.vel.y) - ry * (ship.vel.x - B.vel.x), dir = h < 0 ? -1 : 1;
+    if (!this.orbitR) this.orbitR = Math.max(r, B.radius + 20);
+    const vr = clamp((this.orbitR - r) / 300, -0.25, 0.25), vt = Math.sqrt(mu / r) * dir;
+    const dv = { x: B.vel.x + ux * vr - uy * vt, y: B.vel.y + uy * vr + ux * vt }, err = Math.hypot(ship.vel.x - dv.x, ship.vel.y - dv.y);
+    const gB = world.gravityAt(B.pos), cen = vt * vt / r;
+    this.fine = true; this.phase = err < 0.003 ? `in orbit · ${fmtDist(r - B.radius)} up` : 'circularising';
+    return this.steer(ship, world, dv, dt, null, { x: gB.x - ux * cen, y: gB.y - uy * cen });
+  }
+  /** Match a target's velocity vector and ride along with it. */
+  matchVel(ship, world, t, dt) {
+    const err = Math.hypot(ship.vel.x - t.vel.x, ship.vel.y - t.vel.y);
+    this.fine = true; this.phase = err < 0.0008 ? 'matched' : 'matching ' + fmtSpeed(err);
+    return this.steer(ship, world, t.vel, dt, t.pos);
   }
   toPad(ship, world, o, dt) {
     this.fine = V.dist(ship.pos, o.padPos) < 3;
@@ -2491,7 +2525,7 @@ function $(s) { return document.querySelector(s); }
 class HUD {
   constructor(game) {
     this.game = game; this.t = 0; this.toastT = 0; this.bt = 0;
-    this.el = { cr: $('#h-cr'), fuel: $('#h-fuel'), hull: $('#h-hull'), cargo: $('#h-cargo'), alt: $('#h-alt'), vel: $('#h-vel'), warp: $('#h-warp'), modes: $('#h-modes'), target: $('#h-target'), sys: $('#h-sys'), toast: $('#toast'), hint: $('#hint'), dbg: $('#dbg'), port: $('#b-port'), tow: $('#b-tow'), build: $('#b-build'), cruise: $('#b-cruise'), lrot: $('#b-lrot'), lmove: $('#b-lmove'), auto: $('#b-auto') };
+    this.el = { cr: $('#h-cr'), fuel: $('#h-fuel'), hull: $('#h-hull'), cargo: $('#h-cargo'), alt: $('#h-alt'), vel: $('#h-vel'), warp: $('#h-warp'), modes: $('#h-modes'), target: $('#h-target'), sys: $('#h-sys'), toast: $('#toast'), hint: $('#hint'), dbg: $('#dbg'), port: $('#b-port'), tow: $('#b-tow'), build: $('#b-build'), cruise: $('#b-cruise'), lrot: $('#b-lrot'), lmove: $('#b-lmove'), grav: $('#b-grav'), lorb: $('#b-lorb'), auto: $('#b-auto') };
     this.setupTouch(); this.setupBuild(); this.setupGalaxy(); this.setupPointer();
     document.querySelectorAll('[data-tap]').forEach(b => b.addEventListener('click', () => this.game.input.tapped.add(b.dataset.tap)));
   }
@@ -2623,10 +2657,11 @@ class HUD {
     e.vel.style.color = !s.landed && near.d < 2 && near.body instanceof Planet && sp > s.spec.safeLand ? 'var(--red)' : '';
     const ap = g.autopilot, maxW = CFG.WARPS[g.maxWarpIndex()];
     e.warp.textContent = `WARP ×${w.warp}` + (maxW > w.warp ? '' : ' (max here)') + (s.inWell ? ' · in well' : ' · open space');
-    e.modes.textContent = (s.cruiseMode ? 'CRUISE · ' : '') + (s.assist ? 'ASSIST' : 'NO ASSIST') + ' · AUTO ' + ap.label + (ap.mode !== 'off' && ap.phase ? ' · ' + ap.phase : '');
+    e.modes.textContent = (s.gravLock ? 'ZERO-G · ' : '') + (s.cruiseMode ? 'CRUISE · ' : '') + (s.assist ? 'ASSIST' : 'NO ASSIST') + ' · AUTO ' + ap.label + (ap.mode !== 'off' && ap.phase ? ' · ' + ap.phase : '');
     e.cruise.classList.toggle('on', s.cruiseMode);
     e.lrot.classList.toggle('on', ap.rot); e.lmove.classList.toggle('on', ap.move);
-    e.lrot.disabled = e.lmove.disabled = !g.target;
+    e.lrot.disabled = e.lmove.disabled = e.lorb.disabled = !g.target;
+    e.grav.classList.toggle('on', !!s.gravLock); e.lorb.classList.toggle('on', ap.orbit);
     e.auto.textContent = ap.mode === 'off' ? (g.target ? 'AUTOPILOT' : 'HOLD POSITION') : 'AUTOPILOT OFF';
     e.auto.classList.toggle('red', ap.mode !== 'off');
     if (g.target) { const d = V.dist(s.pos, g.target.pos), rv = Math.hypot(s.vel.x - g.target.vel.x, s.vel.y - g.target.vel.y); e.target.textContent = `${g.target.targetName ? g.target.targetName() : g.target.name} ${fmtDist(d)} · ${fmtSpeed(rv)}`; }
@@ -2707,7 +2742,7 @@ class Game {
     if (s.parked) return CFG.WARPS.length - 1;
     const near = w.nearestSurface(s.pos, s).d;
     let lim = near < 5 ? 0 : near < 200 ? 1 : near < 5000 ? 2 : near < 50000 ? 3 : 4;
-    if (s.chemFiring) lim = Math.min(lim, 1);
+    if (s.chemFiring && !s.gravLock) lim = Math.min(lim, 1);
     return lim;
   }
   /** Largest safe sub-step: a fraction of the local orbital timescale and of the time to the nearest surface. */
@@ -2734,6 +2769,7 @@ class Game {
       const mThr = !!(manual && (manual.L.x || manual.L.y)), mTurn = !!(manual && Math.abs(manual.turn || 0) > 0.05);
       if (manual && ap.hold) { ap.set('off'); this.hud.toast('Autopilot off'); }
       if (mThr && ap.move) { ap.move = false; this.hud.toast('Translate lock released'); }
+      if (mThr && ap.orbit) { ap.orbit = false; this.hud.toast('Orbit lock released'); }
       if (mTurn && ap.rot) { ap.rot = false; this.hud.toast('Rotation lock released'); }
       const a = ap.mode !== 'off' ? ap.update(ship, w, this.target, dt) : null;
       if (ap.arrived) { ap.arrived = false; this.hud.toast('Autopilot: landed'); }
@@ -2765,10 +2801,22 @@ class Game {
     else if (!this.ship.landed) { ap.set('stop'); this.hud.toast('Autopilot: kill velocity & hold'); }
     else this.hud.toast('Pick a target first (TAB)');
   }
+  toggleGrav() {
+    const s = this.ship; s.gravLock = !s.gravLock;
+    if (s.gravLock && this.autopilot.orbit && Autopilot.orbitBody(this.target || {})) { this.autopilot.orbit = false; }
+    this.hud.toast(s.gravLock ? 'Gravity lock ON — gravity ignored, fly straight' : 'Gravity unlocked — real physics');
+  }
   toggleLock(which) {
     const ap = this.autopilot;
     if (!this.target) { this.hud.toast('Pick a target first (' + (this.touch ? 'TGT' : 'TAB') + ')'); return; }
     if (ap.hold) ap.set('off');
+    if (which === 'orbit') {
+      ap.orbit = !ap.orbit; ap.orbitR = 0; ap.phase = '';
+      // taking over from the full autopilot: orbit lock steers too
+      if (ap.orbit) { if (ap.move) ap.rot = false; ap.move = false; const B = Autopilot.orbitBody(this.target); if (B && this.ship.gravLock) { this.ship.gravLock = false; this.hud.toast('Orbit lock on ' + B.name + ' — gravity restored for a real orbit'); return; } }
+      this.hud.toast('Orbit lock ' + (ap.orbit ? 'on — ' + (Autopilot.orbitBody(this.target) ? 'circular orbit' : 'matching its velocity') : 'off')); return;
+    }
+    if (which === 'move' && !ap.move) ap.orbit = false;
     ap[which] = !ap[which]; ap.phase = '';
     this.hud.toast(ap.rot && ap.move ? 'Both locks on — full autopilot' : (which === 'rot' ? 'Rotation lock ' : 'Translate lock ') + (ap[which] ? 'on' : 'off'));
   }
@@ -2856,6 +2904,8 @@ class Game {
       if (inp.hit('auto')) this.cycleAutopilot();
       if (inp.hit('lockRot')) this.toggleLock('rot');
       if (inp.hit('lockMove')) this.toggleLock('move');
+      if (inp.hit('lockOrbit')) this.toggleLock('orbit');
+      if (inp.hit('gravLock')) this.toggleGrav();
       if (inp.hit('assist')) { this.ship.assist = !this.ship.assist; this.hud.toast('Rotation assist ' + (this.ship.assist ? 'on' : 'off')); }
       if (inp.hit('cruise')) this.toggleCruise();
       if (inp.hit('warpUp')) this.setWarp(this.warpIndex + 1);
