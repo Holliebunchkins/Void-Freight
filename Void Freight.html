@@ -1080,6 +1080,8 @@ class Assembly extends Body {
     if (keepHelmOnly && s.components().length > 1) { const kc = s.components().find(c => c.some(m => m.has('station'))); for (const m of s.list) if (!kc.includes(m)) s.remove(m); s.refresh(); }
     return s;
   }
+  /** A new game starts with a bare cockpit: the player builds the rest. */
+  static bare() { const s = new Assembly(); s.add(new Cockpit(0, 0, 0)); s.refresh(); s.addFuel(1e9); return s; }
   static starter() {
     const s = new Assembly(), put = (C, x, y, r = 0) => s.add(new C(x, y, r));
     put(MiningLaser, 0, -3); put(Cockpit, 0, -2);
@@ -2485,7 +2487,7 @@ class DockState extends State {
 class BuildState extends State {
   constructor(g) { super(g, 'build'); this.interior = true; this.prev = 'pilot'; }
   enter(prev) { const g = this.game; this.prev = prev === 'walk' ? 'walk' : 'pilot'; g.ship.laserOn = false; g.mapLevel = 0; g.buildZoom = 1; g.buildPan = { x: 0, y: 0 }; g.buildTouched = false; g.hud.showBuild(true); }
-  exit() { this.game.hud.showBuild(false); this.game.save(); }
+  exit() { const g = this.game, sh = g.ship; g.hud.showBuild(false); g.save(); if (g.atPad() && sh.spec.fuelCap > 0 && sh.fuel < sh.spec.fuelCap * 0.5) g.hud.toast('New tanks are empty — P: spaceport → REFUEL'); }
   update(dt) { const g = this.game; if (g.input.hit('build')) { g.sm.go(this.prev); return; } g.fly(null, dt); g.hud.refreshBuild(); }
 }
 class GalaxyState extends State {
@@ -2515,15 +2517,26 @@ class Builder {
   placeAt(x, y) {
     const C = MODS[this.sel], st = Module.resolve(C), s = this.ship, g = this.game;
     if (!DIR4.some(d => s.at(x + d.x, y + d.y))) return this.info('Must touch the ship.');
-    if (st.unique && s.list.some(m => m.stats.key === st.key)) return this.info('Only one ' + st.name + '.');
+    const own = st.unique && s.list.find(m => m.stats.key === st.key);
+    if (own) return this.move(own, x, y);
     if (g.credits < st.cost) return this.info('Not enough credits.');
     const m = s.add(new C(x, y, 0)); s.refresh(); g.credits -= st.cost;
     g.events.emit('module:added', { assembly: s, module: m });
     this.info(`Placed ${st.name} −$${st.cost}.`); this.game.hud.bt = 0;
   }
+  /** Move a one-of-a-kind part (the cockpit) to another spot, free, keeping the ship in one piece. */
+  move(m, x, y) {
+    const s = this.ship, g = this.game, nm = m.stats.name;
+    if (!DIR4.some(d => { const n = s.at(x + d.x, y + d.y); return n && n !== m; })) return this.info(s.list.length < 2 ? `Add a part first, then the ${nm} can move next to it.` : 'Must touch the ship.');
+    const ox = m.gx, oy = m.gy; s.remove(m); m.gx = x; m.gy = y; s.add(m); s.refresh();
+    if (s.components().length > 1) { s.remove(m); m.gx = ox; m.gy = oy; s.add(m); s.refresh(); return this.info(`Moving the ${nm} there would split the ship.`); }
+    const c = g.crew; if (c.host === s && (g.build.prevPilot() || !c.free(s, c.x, c.y))) c.placeAt(m);
+    this.info(`${nm} moved.`); g.hud.bt = 0;
+  }
+  prevPilot() { const b = this.game.sm.states.build; return !b || b.prev === 'pilot'; }
   cut(m) {
     const s = this.ship, g = this.game;
-    if (m.has('station')) return this.info('The cockpit is your anchor — it stays.');
+    if (m.has('station')) return this.info('The cockpit can\'t be removed — pick Cockpit in the parts list and tap a square to move it.');
     const before = s.list.length;
     if (g.atPad()) {
       const fuel = s.fuel, ore = s.oreTotals(); s.remove(m); s.refresh();
@@ -2614,7 +2627,7 @@ class HUD {
   }
   setupBuild() {
     const g = this.game, pal = $('#palette');
-    pal.innerHTML = Object.values(MODS).map(C => Module.resolve(C)).filter(s => !s.unique).map(s => `<button data-mod="${s.key}">${s.name}<small>$${s.cost} · ${s.desc}</small></button>`).join('');
+    pal.innerHTML = Object.values(MODS).map(C => Module.resolve(C)).sort((a, b) => b.unique - a.unique).map(s => `<button data-mod="${s.key}">${s.name}<small>${s.unique ? 'move · free' : '$' + s.cost} · ${s.desc}</small></button>`).join('');
     pal.addEventListener('click', e => { const b = e.target.closest('[data-mod]'); if (!b) return; g.build.sel = b.dataset.mod; this.setTool('place'); const s = Module.resolve(MODS[g.build.sel]); this.buildInfo(`${s.name}: ${s.desc}`); this.bt = 0; });
     this.tools = { place: $('#t-place'), rotate: $('#t-rotate'), remove: $('#t-remove') };
     for (const k in this.tools) this.tools[k].addEventListener('click', () => this.setTool(k));
@@ -2733,7 +2746,7 @@ class Game {
     const P = this.db.player, rec = P && this.galaxy.byKey.get(P.sys) || this.galaxy.home;
     this.world.loadSystem(rec); this.db.apply(this.world);
     this.credits = P ? P.credits : CFG.START_CREDITS;
-    this.ship = P ? Assembly.fromString(P.mods) : Assembly.starter(); this.ship.name = 'Your ship';
+    this.ship = P ? Assembly.fromString(P.mods) : Assembly.bare(); this.ship.name = 'Your ship';
     this.design = P ? P.design : this.ship.serialize();
     this.world.add(this.ship);
     this.target = null; this.autopilot.set('off'); this.warpIndex = 0; this.world.warp = 1; this.mapLevel = 0;
@@ -2749,6 +2762,7 @@ class Game {
     this.started = true; this.input.reset(); this.sm.go('pilot');
     const col = this.world.system.colonies[0];
     this.hud.toast(db ? 'Welcome back — ' + this.world.system.key : `Welcome to ${col ? col.name : this.world.system.key}`);
+    if (!db) { this.sm.go('build'); this.build.info('Build your ship: pick parts and tap the yellow squares. Pick Cockpit to move it anywhere.'); }
     this.save();
   }
   placeOnPad(col) {
