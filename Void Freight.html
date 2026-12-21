@@ -3458,7 +3458,7 @@ class Renderer {
         if (L < 0.99) { c.fillStyle = `rgba(0,1,8,${0.78 * (1 - L)})`; c.fillRect(-8, -8, 16, 16); }
         if (v.interior && !v.build) { c.fillStyle = 'rgba(0,0,0,.3)'; c.fillRect(-8, -8, 16, 16); }
       }
-      if (a === game.ship && m.caps && m.caps.has('jump')) { const h = game.jumpHeat(); if (h > 0.005) Art.heat(c, h); }   // white hot after a jump, cooling to normal
+      if (m.caps && m.caps.has('jump')) { const h = a === game.ship ? game.jumpHeat() : a.heat > 0 ? Math.sqrt(Math.min(1, a.heat / CFG.JUMP_COOL_MAX)) : 0; if (h > 0.005) Art.heat(c, h); }   // white hot after a jump, cooling to normal
       if (spr.em && !inside) {   // neon strips are self-lit: they shine on the night side too
         c.save(); if (m.stats.rotatable) c.rotate(m.rot * Math.PI / 2);
         c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.8; c.drawImage(spr.em, -10, -10, 20, 20); c.restore();
@@ -4251,7 +4251,7 @@ class Game {
   // ---- jumping
   /** The drive's heat: a short hop barely warms it, a jump at the edge of its range needs a long cool-down. */
   /** Crew calibrating the jump drive also vent its heat: each adds 0.5× + 0.25× per level (a veteran: +1.75×). */
-  jumpCoolRate() { const k = this.roster.filter(c => c.home === 'ship' && c.job === 'jump' && c.state === 'working'); return { n: k.length, rate: 1 + k.reduce((t, c) => t + 0.5 + 0.25 * CrewSim.lvl(c, 'jump'), 0) }; }
+  jumpCoolRate(sid = 'ship') { const k = this.roster.filter(c => c.home === sid && c.job === 'jump' && c.state === 'working'); return { n: k.length, rate: 1 + k.reduce((t, c) => t + 0.5 + 0.25 * CrewSim.lvl(c, 'jump'), 0) }; }
   /** 0 (cold) … 1 (white hot), for the drive's core glow. sqrt: even a short hop glows red for a while. */
   jumpHeat() { const jc = this.jumpCool; return jc && jc.heat > 0 ? Math.sqrt(Math.min(1, jc.heat / CFG.JUMP_COOL_MAX)) : 0; }
   static jumpCooldown(load) { return CFG.JUMP_COOL_MIN + (CFG.JUMP_COOL_MAX - CFG.JUMP_COOL_MIN) * load * load; }
@@ -4275,6 +4275,17 @@ class Game {
     const ok = this.jumpCheck(star); if (ok !== true) { this.hud.toast('Cannot jump: ' + ok); return false; }
     const s = this.ship, d = Galaxy.dist(star, this.world.system.rec), load = Math.min(1, d / s.jumpRange);
     s.drainFuel(this.jumpFuel(d));
+    // escorts with a jump drive of their own come along (each drive heats by its own load); the rest stay behind
+    const hostsNow = CrewSim.hosts(this), wing = [];
+    for (const c of this.roster) {
+      const v = c.veteran && c.behavior === 'escort' && c.vessel && hostsNow.get(c.vessel); if (!v || v === s || V.dist(v.pos, s.pos) > 50) continue;
+      const fuel = d * CFG.JUMP_FUEL_PER_LY * v.mass / 30, who = Comms.handle(this, c);
+      if (!v.spec.jumpRating) { Comms.post(this, who, `${v.name} has no jump drive — I'll hold here until you're back.`, 'crew'); continue; }
+      if (d > v.jumpRange) { Comms.post(this, who, `That's beyond ${v.name}'s range (${v.jumpRange.toFixed(1)} ly). I'll wait here.`, 'crew'); continue; }
+      if (v.fuel < fuel) { Comms.post(this, who, `Not enough fuel to jump ${v.name} with you. I'll wait here.`, 'crew'); continue; }
+      v.drainFuel(fuel); v.heat = Game.jumpCooldown(Math.min(1, d / v.jumpRange)); wing.push([c, v]);
+    }
+    if (wing.length) this.world.free = this.world.free.filter(b => !wing.some(([, v]) => v === b));
     this.db.capture(this.world, s);
     this.renderer.vec.clear();
     this.world.loadSystem(star); this.db.apply(this.world);
@@ -4285,7 +4296,8 @@ class Game {
     if (aim !== S) { const da = V.dist({ x: px, y: py }, aim.pos); if (da < aim.wellR * 1.3) { const k = aim.wellR * 1.3 / (da || 1); px = aim.pos.x + (px - aim.pos.x) * k; py = aim.pos.y + (py - aim.pos.y) * k; } }
     const rr = Math.hypot(px - S.pos.x, py - S.pos.y), vc = Math.sqrt(CFG.G * S.mass / rr), th = Math.atan2(py - S.pos.y, px - S.pos.x);
     s.unpark(); s.pos = { x: px, y: py }; s.vel = { x: S.vel.x - Math.sin(th) * vc, y: S.vel.y + Math.cos(th) * vc }; s.angVel = 0;
-    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity, load, heat: Game.jumpCooldown(load) };   // heat: seconds of cooling left at the untended rate   // cools down once this system is caught up and saved
+    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity, load, heat: Game.jumpCooldown(load) };   // heat: seconds of cooling left at the untended rate
+    wing.forEach(([c, v], i) => { const t = { x: -Math.cos(th), y: -Math.sin(th) }, off = 1.5 * (i + 1); if (v.parked) v.unpark(); v.pos = { x: s.pos.x + t.x * off, y: s.pos.y + t.y * off }; v.vel = { ...s.vel }; v.angVel = 0; v.sleep = null; this.world.add(v); c.fs = { leg: 0, eta: null }; Comms.post(this, Comms.handle(this, c), `${v.name} jumped with you. Drive's hot, but I'm right behind you.`, 'crew'); });   // cools down once this system is caught up and saved
     this.target = sys.colonies[0] || null; this.autopilot.set('off'); this.setWarp(0);
     const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = 0; }));
     this.events.emit('jump', { to: star });
@@ -4358,6 +4370,7 @@ class Game {
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
     if (this.world.catchFrom != null) Catchup.run(this);
+    for (const b of this.world.free) if (b.heat > 0 && b !== this.ship) b.heat = Math.max(0, b.heat - dt * this.jumpCoolRate(b.sid).rate);   // other vessels' drives
     if (this.jumpCool && this.jumpCool.heat > 0) this.jumpCool.heat = Math.max(0, this.jumpCool.heat - dt * this.jumpCoolRate().rate);
     if (this.jumpCool && this.jumpCool.until === Infinity) { this.save(); const n = performance.now(); this.jumpCool.ms = n - this.jumpCool.t0; this.jumpCool.until = n + this.jumpCool.ms; }   // cooldown = time the jump's update + save took
     CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
