@@ -171,6 +171,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
   <button id="b-lorb" class="lock" data-tap="lockOrbit" title="O: orbit a planet / match a target's velocity">ORBIT LOCK</button>
   <button id="b-tgt" class="wide" data-tap="target" title="TAB: next target">TARGET</button>
   <button id="b-claim" class="wide" data-tap="claim" title="L: claim the targeted structure" hidden>CLAIM</button>
+  <button id="b-rescue" class="wide hot" data-tap="rescue" title="J: rescue the survivors aboard the targeted wreck" hidden>RESCUE</button>
   <div class="grp">Systems</div>
   <button data-tap="warpDown">WARP −</button>
   <button data-tap="warpUp">WARP +</button>
@@ -321,7 +322,7 @@ const CFG = Object.freeze({
   TORQUE_MIN: 0.02,                           // gyro throttle below this is cut
   THRUST_ON: 0.03, THRUST_OFF: 0.012,         // thruster throttle needed to light / below which a lit one cuts out
   COAST_WAKE: 2.5,                            // translation: coasting resumes burning at this × the coast threshold
-  START_CREDITS: 5000000, MAX_DERELICTS: 40, CLAIM_RANGE: 500, BUBBLE: 500, BUILD_RANGE: 5, BUILD_RELV: 0.05,
+  START_CREDITS: 5000000, MAX_DERELICTS: 40, CLAIM_RANGE: 500, BUBBLE: 500, BUILD_RANGE: 5, BUILD_RELV: 0.05, RESCUE_RANGE: 0.5, RESCUE_RELV: 0.02, RESCUE_REWARD: 1500,
   SAVE_KEY: 'voidfreight.v3',
 });
 const CELL = CFG.CELL, LY = CFG.LY_KM, AU = CFG.AU_KM;
@@ -388,7 +389,7 @@ class Events {
 const BIND = {
   up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   strafeL: ['KeyQ'], strafeR: ['KeyE'], laser: ['Space'], brake: ['KeyX'],
-  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], claim: ['KeyL'], crew: ['KeyH'], comms: ['KeyN'], target: ['Tab'], map: ['KeyM'],
+  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], claim: ['KeyL'], rescue: ['KeyJ'], crew: ['KeyH'], comms: ['KeyN'], target: ['Tab'], map: ['KeyM'],
   port: ['KeyP'], debug: ['Backquote'], build: ['KeyB'], galaxy: ['KeyG'], cruise: ['KeyC'],
   warpUp: ['Period'], warpDown: ['Comma'], tow: [],
 };
@@ -883,7 +884,7 @@ class Assembly extends Body {
   get invMass() { return this.parked ? 0 : super.invMass; }
   get invInertia() { return this.parked ? 0 : super.invInertia; }
   walkable(x, y) { const m = this.at(Math.round(x), Math.round(y)); return !!m && m.stats.walkable; }
-  targetName() { return this.claimed ? '◆ ' + this.name + (this.captainName ? ' · Capt. ' + this.captainName : '') : this.hasHelm ? this.name : `Derelict (${this.list.length} part${this.list.length > 1 ? 's' : ''})`; }
+  targetName() { if (this.survivors > 0 && !this.claimed) return `SOS · Derelict (${this.list.length} parts) · ${this.survivors} alive`; return this.claimed ? '◆ ' + this.name + (this.captainName ? ' · Capt. ' + this.captainName : '') : this.hasHelm ? this.name : `Derelict (${this.list.length} part${this.list.length > 1 ? 's' : ''})`; }
   components() {
     const seen = new Set(), out = [];
     for (const start of this.grid.values()) {
@@ -1481,7 +1482,7 @@ class World {
     return impact;
   }
   cleanup() {
-    const derelicts = this.free.filter(b => b instanceof Assembly && !b.hasHelm && !b.claimed && b.alive);
+    const derelicts = this.free.filter(b => b instanceof Assembly && !b.hasHelm && !b.claimed && !b.survivors && b.alive);
     for (let i = 0; i < derelicts.length - CFG.MAX_DERELICTS; i++) derelicts[i].alive = false;
     this.free = this.free.filter(b => b.alive);
   }
@@ -1914,7 +1915,7 @@ const Aboard = {
     return { trim: c.veteran ? '#ffd700' : this.LOOK[c.role] || '#ff3fb4', skin: this.SKIN[h % this.SKIN.length], hair: this.HAIR[(h >>> 8) % this.HAIR.length], jacket: ['#3a3742', '#16151b'] };
   },
   sid(g, a) { return a === g.ship ? 'ship' : a.sid; },
-  crewOn(g, a) { const id = this.sid(g, a); return id ? g.roster.filter(c => c.home === id && !c.vessel) : []; },
+  crewOn(g, a) { const id = this.sid(g, a); return id ? [...g.roster.filter(c => c.home === id && !c.vessel), ...(a === g.ship ? g.rescued || [] : [])] : []; },
   cells(a) { return a.list.filter(m => m.stats.walkable); },
   /** Where this crew member wants to be right now, and how they'll stand there. */
   goal(g, a, c, w) {
@@ -1985,7 +1986,48 @@ const Aboard = {
     let best = null; for (const w of a.npcs.values()) { const d = Math.hypot(w.x - g.crew.x, w.y - g.crew.y); if (d < r && (!best || d < best.d)) best = { w, d }; }
     return best && best.w;
   },
-  talk(g, w) { g.hud.showComms(true); const i = $('#cin'); if (i) { i.value = w.c.name.split(' ')[0] + ', '; if (!g.touch) i.focus(); } },
+  talk(g, w) { if (w.c.rescued) return g.hud.toast(`${w.c.name}: "${Wrecks.THANKS[hashString(w.c.id) % Wrecks.THANKS.length]}" — hire in CREW (H), or drop off at a spaceport`); g.hud.showComms(true); const i = $('#cin'); if (i) { i.value = w.c.name.split(' ')[0] + ', '; if (!g.touch) i.focus(); } },
+};
+
+/* ===== 10f. WRECKS + SURVIVORS =======================================
+   Each system gets a few derelicts the first time you see it (same seed,
+   same wrecks). Some still have people aboard in emergency stasis: their
+   beacon says how many. Fly alongside, match speed, RESCUE (J). */
+const Wrecks = {
+  LAYOUTS: [
+    'cockpit,0,-1;hull,0,0;bunk,1,0;cargo,0,1;engine,0,2',
+    'cockpit,0,-2;hull,0,-1;hull,0,0;bunk,-1,0;cargo,1,0;fuel,0,1;engine,0,2',
+    'cockpit,0,-1;hull,0,0;hull,-1,0;hull,1,0;bunk,-1,1;lab,1,1;cargo,0,1;fuel,0,2;engine,-1,2;engine,1,2',
+    'hull,0,0;hull,1,0;bunk,0,1;window,1,1;cargo,-1,0;gyro,2,0',
+    'cockpit,0,-1;cargo,0,0;cargo,0,1;refinery,1,0;laser,0,-2;fuel,-1,0;engine,0,2',
+  ],
+  make(R, keepHelm) {
+    const a = new Assembly(), L = this.LAYOUTS[R() * this.LAYOUTS.length | 0];
+    for (const row of L.split(';')) { const [k, x, y] = row.split(','), C = MODS[k]; if (!C) continue; if (k === 'cockpit' && !keepHelm) continue; const m = new C(+x, +y, 0); m.hp = Math.max(1, Math.round(m.stats.hp * (0.2 + 0.6 * R()))); m.fuel = 0; a.add(m); }
+    a.refresh(); a.name = 'Derelict'; a.assist = false; return a;
+  },
+  /** Seed this system's wrecks: circular orbits low over its planets. The home system always has one calling for help. */
+  seed(world, db) {
+    const sys = world.system, R = Art.rng(hashString(db.seed + ':' + sys.key + ':wrecks')), home = world.galaxy && sys.key === world.galaxy.home.key;
+    const planets = sys.bodies.filter(b => b instanceof Planet && b.gravitySource && b.radius > 0);
+    if (!planets.length) return;
+    const n = home ? 3 : R() < 0.35 ? 0 : 1 + (R() * 3 | 0);
+    for (let i = 0; i < n; i++) {
+      const sos = (home && i === 0) || R() < 0.55, col = sys.colonies[0], P = home && col ? col.planet || planets[0] : planets[R() * planets.length | 0];
+      const a = this.make(R, R() < 0.3), r = P.radius * (home && i === 0 ? 1.12 : 1.15 + R() * 1.6), th = R() * TAU, v = Math.sqrt(CFG.G * P.mass / r), dir = R() < 0.5 ? 1 : -1;
+      if (!a.list.length) continue;
+      a.pos = { x: P.pos.x + Math.cos(th) * r, y: P.pos.y + Math.sin(th) * r }; a.vel = { x: P.vel.x - Math.sin(th) * v * dir, y: P.vel.y + Math.cos(th) * v * dir }; a.angle = R() * TAU;
+      a.sid = 'W' + hashString(sys.key + ':' + i).toString(36); a.lastT = world.time;
+      if (sos) a.survivors = 1 + (R() * 3 | 0);
+      world.add(a);
+    }
+  },
+  /** The people aboard a wreck: the same people every time for the same wreck. */
+  people(g, a) {
+    const out = []; for (let k = 0; k < (a.survivors || 0); k++) { const id = a.sid + ':' + k, c = CrewSim.make(hashString(g.seedText + id), id); c.rescued = true; out.push(c); }
+    return out;
+  },
+  THANKS: ["I'd stopped counting the days. Thank you.", "You came! Life support had maybe a week left.", "Thought that beacon was shouting into nothing. Thanks, Captain.", "Ha! I knew someone would pick up the signal.", "Thank you… I can work, if you'll have me.", "Owe you one. A big one."],
 };
 
 /* ===== 11. DATABASE (tree, deltas only) ==============================
@@ -2014,13 +2056,13 @@ class GalaxyDB {
     for (const f of sys.fields) for (const r of f.rocks) { if (!r.alive) n.deltas.set(r.path, { gone: 1 }); else if (r.oreLeft < r.maxOre) n.deltas.set(r.path, { ore: +r.oreLeft.toFixed(2) }); }
     for (const p of sys.gonePaths || []) n.deltas.set(p, { gone: 1 });
     for (const c of sys.colonies) n.colonies.set(c.path, c.progress);
-    for (const b of world.free) if (b instanceof Assembly && b !== exclude && b.alive && b.list.length) n.objects.push({ ...GalaxyDB.relState(b, world), mods: b.serialize(), c: b.claimed ? 1 : 0, n: b.claimed ? b.name : '', id: b.sid || '', w: b.workT == null ? '' : +b.workT.toFixed(1), t: +(b.sleep ? b.lastT : world.time).toFixed(1) });
+    for (const b of world.free) if (b instanceof Assembly && b !== exclude && b.alive && b.list.length) n.objects.push({ ...GalaxyDB.relState(b, world), mods: b.serialize(), c: b.claimed ? 1 : 0, n: b.claimed ? b.name : '', id: b.sid || '', sv: b.survivors || 0, w: b.workT == null ? '' : +b.workT.toFixed(1), t: +(b.sleep ? b.lastT : world.time).toFixed(1) });
     this.time = world.time;
   }
   apply(world) {
     const sys = world.system, n = this.systems.get(sys.key);
     sys.gonePaths = new Set();
-    if (!n) { this.node(sys.key); return; }
+    if (!n || !n.wk) { const m = this.node(sys.key); m.wk = 1; Wrecks.seed(world, this); if (!n) return; }
     for (const [p, d] of n.deltas) {
       const b = sys.find(p); if (!b) continue;
       if (d.gone) { b.alive = false; sys.gonePaths.add(p); for (const f of sys.fields) f.rocks = f.rocks.filter(r => r !== b); }
@@ -2032,7 +2074,7 @@ class GalaxyDB {
       const par = sys.find(o.rel) || sys.star, a = Assembly.fromString(o.mods, false);
       if (!a.list.length) continue;
       a.angle = o.a; a.pos = { x: par.pos.x + o.x, y: par.pos.y + o.y }; a.vel = { x: par.vel.x + o.vx, y: par.vel.y + o.vy }; a.assist = false;
-      if (o.c) { a.claimed = true; a.name = o.n || 'Outpost'; } a.lastT = o.t || world.time; a.sid = o.id || ''; a.workT = o.w === '' || o.w == null ? null : +o.w;
+      if (o.c) { a.claimed = true; a.name = o.n || 'Outpost'; } a.lastT = o.t || world.time; a.sid = o.id || ''; a.survivors = o.sv || 0; a.workT = o.w === '' || o.w == null ? null : +o.w;
       world.add(a); if (o.park) a.park(par);
     }
   }
@@ -2042,11 +2084,11 @@ class GalaxyDB {
       const [qq, id] = key.split('/'), parts = [];
       for (const [p, d] of n.deltas) parts.push(`<D p="${esc(p)}"${Object.entries(d).map(([k, v]) => ` ${k}="${v}"`).join('')}/>`);
       for (const [p, xp] of n.colonies) parts.push(`<C p="${esc(p)}" xp="${+(+xp).toFixed(1)}"/>`);
-      for (const o of n.objects) parts.push(`<O rel="${esc(o.rel)}" x="${o.x}" y="${o.y}" vx="${o.vx}" vy="${o.vy}" a="${+o.a.toFixed(4)}" park="${o.park}"${o.c ? ` c="1" n="${esc(o.n)}"` : ''}${o.id ? ` id="${esc(o.id)}"` : ''}${o.w !== '' && o.w != null ? ` w="${o.w}"` : ''} t="${o.t || 0}">${esc(o.mods)}</O>`);
-      q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1">${parts.join('')}</S>`);
+      for (const o of n.objects) parts.push(`<O rel="${esc(o.rel)}" x="${o.x}" y="${o.y}" vx="${o.vx}" vy="${o.vy}" a="${+o.a.toFixed(4)}" park="${o.park}"${o.c ? ` c="1" n="${esc(o.n)}"` : ''}${o.id ? ` id="${esc(o.id)}"` : ''}${o.sv ? ` sv="${o.sv}"` : ''}${o.w !== '' && o.w != null ? ` w="${o.w}"` : ''} t="${o.t || 0}">${esc(o.mods)}</O>`);
+      q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1"${n.wk ? ' wk="1"' : ''}>${parts.join('')}</S>`);
     }
     const P = this.player;
-    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms></Player>` : '';
+    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms><Rescued>${esc(P.rescued || '[]')}</Rescued></Player>` : '';
     return `<G seed="${this.seed}" t="${+this.time.toFixed(2)}" v="3">${[1, 2, 3, 4].map(n => q[n].length ? `<Q n="${n}">${q[n].join('')}</Q>` : '').join('')}${pl}</G>`;
   }
   static fromXML(str) {
@@ -2055,13 +2097,13 @@ class GalaxyDB {
     const db = new GalaxyDB(+G.getAttribute('seed')); db.time = +G.getAttribute('t') || 0;
     const kids = (el, tag) => [...el.children].filter(c => c.nodeName === tag);
     for (const Q of kids(G, 'Q')) for (const S of kids(Q, 'S')) {
-      const n = db.node(`Q${Q.getAttribute('n')}/${S.getAttribute('id')}`);
+      const n = db.node(`Q${Q.getAttribute('n')}/${S.getAttribute('id')}`); n.wk = +S.getAttribute('wk') || 0;
       for (const D of kids(S, 'D')) { const d = {}; for (const at of D.attributes) if (at.name !== 'p') d[at.name] = +at.value; n.deltas.set(D.getAttribute('p'), d); }
       for (const C of kids(S, 'C')) n.colonies.set(C.getAttribute('p'), +C.getAttribute('xp'));
-      for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
+      for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', sv: +O.getAttribute('sv') || 0, w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
     }
     const P = kids(G, 'Player')[0];
-    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]' };
+    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]', rescued: kids(P, 'Rescued')[0] ? kids(P, 'Rescued')[0].textContent : '[]' };
     return db;
   }
 }
@@ -2735,6 +2777,9 @@ class Renderer {
       if (!(b instanceof Assembly) || V.dist(b.pos, cam) > vr + b.boundR || b.boundR * cam.zoom < 1) continue;
       v.interior = (st.name === 'walk' && b === game.crew.host) || (st.name === 'build' && b === game.build.ship);
       this.drawShip(hc, b, v, cam, game, k);
+      if (b.survivors > 0) { const m = b.list.find(q => q.has('station')) || b.list[0], p = b.gridToWorld(m.gx, m.gy), ph = (game.time * 1.2) % 1, rr = Math.max(CELL * 0.25, 4 / cam.zoom);
+        hc.fillStyle = ph < 0.5 ? '#ff2a3a' : '#5a0a10'; hc.beginPath(); hc.arc(p.x - cam.x, p.y - cam.y, rr * 0.5, 0, TAU); hc.fill();
+        hc.strokeStyle = `rgba(255,42,58,${1 - ph})`; hc.lineWidth = 1.5 / cam.zoom; hc.beginPath(); hc.arc(p.x - cam.x, p.y - cam.y, rr * (1 + ph * 4), 0, TAU); hc.stroke(); }
     }
     if (st.name === 'build') game.build.drawOverlay(hc, cam);
     hc.setTransform(k, 0, 0, k, 0, 0);
@@ -2963,7 +3008,7 @@ class Renderer {
     if (z * game.ship.boundR < 4) {
       for (const f of world.system.fields) { const s = cam.toScreen(f.pos.x, f.pos.y, W, H); if (s.x > 0 && s.y > 0 && s.x < W && s.y < H) { c.fillStyle = 'rgba(200,180,150,.7)'; c.fillRect(s.x - 1, s.y - 1, 2, 2); } }
       for (const col of world.system.colonies) { const s = cam.toScreen(col.padPos.x, col.padPos.y, W, H); c.fillStyle = '#7dff5a'; c.fillRect(s.x - 2, s.y - 2, 4, 4); if (map) c.fillText(col.name, s.x + 5, s.y + 7); }
-      for (const b of world.free) { if (b === game.ship) continue; const s = cam.toScreen(b.pos.x, b.pos.y, W, H); c.fillStyle = '#9aa3b8'; c.fillRect(s.x - 1, s.y - 1, 2, 2); }
+      for (const b of world.free) { if (b === game.ship) continue; const s = cam.toScreen(b.pos.x, b.pos.y, W, H); if (b.survivors > 0) { const on = (game.time * 1.2) % 1 < 0.5; c.fillStyle = on ? '#ff2a3a' : '#7a1018'; c.fillRect(s.x - 2.5, s.y - 2.5, 5, 5); if (map || on) { c.fillStyle = '#ff6a74'; c.fillText('SOS', s.x + 5, s.y - 3); } continue; } c.fillStyle = '#9aa3b8'; c.fillRect(s.x - 1, s.y - 1, 2, 2); }
       const s = cam.toScreen(game.ship.pos.x, game.ship.pos.y, W, H), a = game.ship.angle + cam.rot, pt = (dx, dy) => { const r = V.rot(dx, dy, a); return [s.x + r.x, s.y + r.y]; };
       c.fillStyle = '#ffcc1a'; c.beginPath(); c.moveTo(...pt(0, -5)); c.lineTo(...pt(3.5, 4)); c.lineTo(...pt(-3.5, 4)); c.fill();
     }
@@ -3151,7 +3196,7 @@ function $(s) { return document.querySelector(s); }
 class HUD {
   constructor(game) {
     this.game = game; this.t = 0; this.toastT = 0; this.bt = 0;
-    this.el = { cr: $('#h-cr'), fuel: $('#h-fuel'), hull: $('#h-hull'), cargo: $('#h-cargo'), alt: $('#h-alt'), vel: $('#h-vel'), warp: $('#h-warp'), modes: $('#h-modes'), target: $('#h-target'), sys: $('#h-sys'), toast: $('#toast'), hint: $('#hint'), dbg: $('#dbg'), port: $('#b-port'), tow: $('#b-tow'), build: $('#b-build'), cruise: $('#b-cruise'), lrot: $('#b-lrot'), lmove: $('#b-lmove'), grav: $('#b-grav'), lorb: $('#b-lorb'), auto: $('#b-auto'), claim: $('#b-claim') };
+    this.el = { cr: $('#h-cr'), fuel: $('#h-fuel'), hull: $('#h-hull'), cargo: $('#h-cargo'), alt: $('#h-alt'), vel: $('#h-vel'), warp: $('#h-warp'), modes: $('#h-modes'), target: $('#h-target'), sys: $('#h-sys'), toast: $('#toast'), hint: $('#hint'), dbg: $('#dbg'), port: $('#b-port'), tow: $('#b-tow'), build: $('#b-build'), cruise: $('#b-cruise'), lrot: $('#b-lrot'), lmove: $('#b-lmove'), grav: $('#b-grav'), lorb: $('#b-lorb'), auto: $('#b-auto'), claim: $('#b-claim'), rescue: $('#b-rescue') };
     this.setupTouch(); this.setupBuild(); this.setupGalaxy(); this.setupPointer();
     document.querySelectorAll('[data-tap]').forEach(b => b.addEventListener('click', () => this.game.input.tapped.add(b.dataset.tap)));
   }
@@ -3284,8 +3329,10 @@ class HUD {
         <select data-job="${esc(c.id)}">${Object.keys(JOBS).map(j => `<option value="${j}" ${c.job === j ? 'selected' : ''}>${JOBS[j].name}${j !== 'idle' && c.skills[j] == null ? ' (learn)' : j !== 'idle' ? ' · ' + c.skills[j] : ''}</option>`).join('')}</select>
         <select data-home="${esc(c.id)}" ${homes.length < 2 ? 'disabled' : ''}>${homes.map(([sid, n]) => `<option value="${esc(sid)}" ${c.home === sid ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <span class="st ${c.state || ''}" data-st="${esc(c.id)}">${esc(c.vessel ? 'captaining ' + (c.vesselName || '') : c.why || '…')}</span>${c.veteran ? this.veteranRow(c) : ''}</div>`; }).join('') || '<p>No crew yet. Hire at a colony spaceport (P).</p>'}
+      ${(g.rescued || []).length ? `<h2>RESCUED · ABOARD AS PASSENGERS</h2><div class="grid">${g.rescued.map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · $${CrewSim.wage(c)}/h · ${CrewSim.skillText(c)}</small></span><span><small>no fee</small></span><button data-rhire="${esc(c.id)}">HIRE</button>`).join('')}</div><p><small>Or drop them at any spaceport for $${CFG.RESCUE_REWARD} each.</small></p>` : ''}
       <p><small>To move someone, bring your ship alongside both places (within ${CFG.BUILD_RANGE} km, matched speed).</small></p>
       <div class="btns"><button id="c-close" class="hot">CLOSE</button></div>`;
+    card.querySelectorAll('[data-rhire]').forEach(b => b.onclick = () => { g.hireRescued(b.dataset.rhire); this.renderCrew(); });
     card.querySelectorAll('[data-job]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.job); c.job = el.value; g.save(); });
     card.querySelectorAll('[data-home]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.home); c.home = el.value; g.save(); this.renderCrew(); });
     card.querySelectorAll('[data-ves]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.ves); g.setCaptain(c, el.value); if (c.vessel) this.toast(`${c.name} takes command of ${c.vesselName}`); this.renderCrew(); });
@@ -3325,6 +3372,12 @@ class HUD {
       <h2>CREW FOR HIRE</h2><div class="grid">${CrewSim.candidates(g, o).map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · $${CrewSim.wage(c)}/h · ${CrewSim.skillText(c)}</small></span><span><small>fee</small> $${CrewSim.wage(c) * 24}</span><button data-hire="${esc(c.id)}" ${g.credits < CrewSim.wage(c) * 24 ? 'disabled' : ''}>HIRE</button>`).join('') || '<span><small>No one looking for work today.</small></span>'}</div>`;
     $('#dockcard').querySelectorAll('[data-sell]').forEach(b => b.onclick = () => g.sell(b.dataset.sell));
     $('#dockcard').querySelectorAll('[data-hire]').forEach(b => b.onclick = () => g.hire(b.dataset.hire));
+    if ((g.rescued || []).length) {
+      const box = document.createElement('div'); box.innerHTML = `<h2>RESCUED PASSENGERS</h2><div class="grid">${g.rescued.map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · ${CrewSim.skillText(c)}</small></span><button data-drop="${esc(c.id)}">DROP OFF +$${CFG.RESCUE_REWARD}</button><button data-rhire="${esc(c.id)}">HIRE · NO FEE</button>`).join('')}</div>`;
+      $('#dockcard').querySelector('.btns').before(box);
+      box.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => g.dropOff(b.dataset.drop));
+      box.querySelectorAll('[data-rhire]').forEach(b => b.onclick = () => { g.hireRescued(b.dataset.rhire); this.renderDock(); });
+    }
     $('#d-fuel').onclick = () => g.refuel(); $('#d-rep').onclick = () => g.repair(); $('#d-go').onclick = () => g.sm.go('pilot');
   }
   toast(msg) { this.el.toast.textContent = msg; this.toastT = 3; }
@@ -3352,6 +3405,7 @@ class HUD {
     e.auto.classList.toggle('red', ap.mode !== 'off');
     if (g.target) { const d = V.dist(s.pos, g.target.pos), rv = Math.hypot(s.vel.x - g.target.vel.x, s.vel.y - g.target.vel.y); e.target.textContent = `${g.target.targetName ? g.target.targetName() : g.target.name} ${fmtDist(d)} · ${fmtSpeed(rv)}`; }
     else e.target.textContent = g.touch ? 'Tap something to target it' : 'TAB or click: pick target';
+    { const r = g.rescuable(); e.rescue.hidden = !r; if (r) { e.rescue.textContent = r === 'ok' ? `RESCUE ${g.target.survivors}` : `RESCUE · WITHIN ${CFG.RESCUE_RANGE * 1000} M, MATCH SPEED`; e.rescue.disabled = r !== 'ok'; } }
     { const c = g.claimable(), t = g.target; e.claim.hidden = !c; if (c) { e.claim.textContent = t.claimed ? 'RENAME ' + t.name.toUpperCase() : c === 'far' ? `CLAIM · GET WITHIN ${CFG.CLAIM_RANGE} KM` : 'CLAIM'; e.claim.disabled = c === 'far' && !t.claimed; e.claim.classList.toggle('lock', !t.claimed && c === 'ok'); } }
     e.sys.textContent = `${w.system.key} · near ${ref.name}`;
     e.hint.textContent = g.sm.cur.hint(); e.hint.hidden = !e.hint.textContent;
@@ -3394,7 +3448,8 @@ class Game {
     this.world.loadSystem(rec); this.db.apply(this.world);
     this.credits = P ? P.credits : CFG.START_CREDITS; this.research = P && P.research || 0; this.paid = true;
     try { this.roster = (P && P.crew ? JSON.parse(P.crew) : []).map(c => CrewSim.upgrade(c)); } catch (_) { this.roster = []; }
-    try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; } this.unread = 0; this.commsPending = null;
+    try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; }
+    try { this.rescued = (P && P.rescued ? JSON.parse(P.rescued) : []).map(c => Object.assign(CrewSim.upgrade(c), { rescued: true })); } catch (_) { this.rescued = []; } this.unread = 0; this.commsPending = null;
     this.ship = P ? Assembly.fromString(P.mods) : new Assembly(); this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
     this.design = P ? P.design : this.ship.serialize();
     this.world.add(this.ship);
@@ -3422,7 +3477,7 @@ class Game {
     s.pos = { x: pad.x + n.x * (s.spec.bottom + 0.0005), y: pad.y + n.y * (s.spec.bottom + 0.0005) };
     s.vel = { ...col.planet.vel }; s.angVel = 0;
     s.park(col.planet); s.landed = true;
-    for (const b of this.world.free) if (b instanceof Assembly && b !== s && !b.claimed && V.dist(b.pos, pad) < 0.2) b.alive = false;
+    for (const b of this.world.free) if (b instanceof Assembly && b !== s && !b.claimed && !b.survivors && V.dist(b.pos, pad) < 0.2) b.alive = false;
   }
   dockColony() { return this.world.system.colonies.find(c => this.ship.landed && c.isNear(this.ship.pos)) || null; }
   atPad() { return !!this.dockColony(); }
@@ -3495,6 +3550,33 @@ class Game {
     const n = this.world.free.filter(b => b.claimed).length + 1;
     t.claimed = true; t.name = t.hasHelm ? 'Vessel ' + n : 'Outpost ' + n; t.lastT = this.world.time; t.sid = t.sid || 'S' + Date.now().toString(36) + (Math.random() * 1e6 | 0).toString(36); t.workT = this.world.time;
     this.hud.toast(`Claimed: ${t.name} — saved and yours to build on`); this.save();
+  }
+  /** Is the target a wreck with people aboard, and are we close and slow enough to take them off? */
+  rescuable() { const t = this.target; if (!(t instanceof Assembly) || !t.alive || !(t.survivors > 0)) return null; return V.dist(t.pos, this.ship.pos) <= CFG.RESCUE_RANGE && Math.hypot(t.vel.x - this.ship.vel.x, t.vel.y - this.ship.vel.y) <= CFG.RESCUE_RELV ? 'ok' : 'far'; }
+  /** J / RESCUE: survivors come aboard as passengers. Hire them (no fee) or drop them at any spaceport for a reward. */
+  rescue() {
+    const t = this.target, ok = this.rescuable();
+    if (!ok) return this.hud.toast('Target a wreck with a distress beacon (SOS) to rescue survivors');
+    if (ok === 'far') return this.hud.toast(`Get within ${CFG.RESCUE_RANGE * 1000} m and match its speed (under ${CFG.RESCUE_RELV * 1000} m/s)`);
+    const ppl = Wrecks.people(this, t); t.survivors = 0;
+    for (const c of ppl) { Object.assign(c, { home: 'ship', state: 'idle', why: 'rescued — hire me or drop me at a spaceport' }); this.rescued.push(c); Comms.post(this, c.name.split(' ')[0], Wrecks.THANKS[hashString(c.id) % Wrecks.THANKS.length], 'crew'); }
+    Comms.post(this, 'Ship', `${ppl.length} survivor${ppl.length > 1 ? 's' : ''} aboard. Hire them in CREW (H) with no signing fee, or drop them at any spaceport for $${CFG.RESCUE_REWARD} each.`, 'sys');
+    this.hud.toast(`Rescued ${ppl.length} survivor${ppl.length > 1 ? 's' : ''}! Open CREW (H) to hire them`); this.save();
+  }
+  /** A rescued passenger signs on: no fee, standard wage. */
+  hireRescued(id) {
+    const i = this.rescued.findIndex(c => c.id === id); if (i < 0) return;
+    const c = this.rescued.splice(i, 1)[0]; delete c.rescued; Object.assign(c, { home: 'ship', homeName: this.ship.name, sys: this.world.system.key, state: '', why: '' }); this.roster.push(c);
+    Comms.post(this, c.name.split(' ')[0], 'Glad to be part of the crew. Point me at the work.', 'crew');
+    this.hud.toast(`${c.name} (${ROLES[c.role].name}) joins your crew — no fee`); this.save();
+  }
+  /** Drop a rescued passenger at the spaceport you're docked at: the colony pays a reward. */
+  dropOff(id) {
+    const col = this.dockColony(); if (!col) return;
+    const i = this.rescued.findIndex(c => c.id === id); if (i < 0) return;
+    const c = this.rescued.splice(i, 1)[0]; this.credits += CFG.RESCUE_REWARD;
+    Comms.post(this, c.name.split(' ')[0], `This is my stop. Thank you, Captain — I won't forget it.`, 'crew');
+    this.hud.toast(`${c.name} disembarks at ${col.name} · reward +$${CFG.RESCUE_REWARD}`); this.hud.renderDock(); this.save();
   }
   /** Hire a candidate at the spaceport: a signing fee of one day's wages; they move aboard your ship. */
   hire(id) {
@@ -3656,6 +3738,7 @@ class Game {
       if (inp.hit('lockOrbit')) this.toggleLock('orbit');
       if (inp.hit('gravLock')) this.toggleGrav();
       if (inp.hit('claim')) this.claim();
+      if (inp.hit('rescue')) this.rescue();
       if (inp.hit('crew')) this.hud.showCrew($('#crewm').hidden);
       if (inp.hit('comms')) this.hud.showComms($('#commsm').hidden);
       if (inp.hit('assist')) { this.ship.assist = !this.ship.assist; this.hud.toast('Rotation assist ' + (this.ship.assist ? 'on' : 'off')); }
@@ -3709,7 +3792,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)) };
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
@@ -3719,7 +3802,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, Comms, Aboard };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, Comms, Aboard, Wrecks };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
