@@ -683,23 +683,23 @@ class Module extends Newtonian {
 const MODS = {};
 const register = C => { MODS[Module.resolve(C).key] = C; return C; };
 
-const Hull = register(class Hull extends Walkable(Module) { static stats = { key: 'hull', name: 'Corridor', cost: 40, mass: 1, hp: 60, color: '#8b96a3', desc: 'Walkable hull. Links rooms.' }; });
+const Hull = register(class Hull extends Walkable(Module) { static stats = { key: 'hull', name: 'Corridor', cost: 40, mass: 1, hp: 60, color: '#8b96a3', desc: 'Corridor you can walk through. Links rooms.' }; });
 register(class ArmoredHull extends Hull {
-  static stats = { key: 'armor', name: 'Armored Hull', cost: 90, mass: 2.5, hp: 170, color: '#5d6875', desc: 'Inherits Corridor. Triple hit points, heavier.' };
+  static stats = { key: 'armor', name: 'Armored Hull', cost: 90, mass: 2.5, hp: 170, color: '#5d6875', desc: 'Armoured corridor: three times the hit points, but heavier.' };
   drawBody(ctx, v) { super.drawBody(ctx, v); if (!v.interior) { ctx.fillStyle = '#3d4652'; ctx.fillRect(-7, -1, 14, 2); ctx.fillRect(-1, -7, 2, 14); } }
 });
-const Cockpit = register(class Cockpit extends Station(Torque(Storage(Walkable(Module)))) { static stats = { key: 'cockpit', name: 'Cockpit', cost: 0, mass: 3, hp: 90, color: '#e3e7ec', glass: true, torque: 25000, fuelCap: 20, showTank: false, gyroVisible: false, unique: true, desc: 'Helm + small gyro + reserve tank.' }; });
-const CargoBay = register(class CargoBay extends Storage(Walkable(Module)) { static stats = { key: 'cargo', name: 'Cargo Bay', cost: 120, mass: 2, hp: 70, color: '#e2a12b', oreCap: 40, desc: 'Walkable hold, 40 ore.' }; });
-const FuelTank = register(class FuelTank extends Storage(Module) { static stats = { key: 'fuel', name: 'Fuel Tank', cost: 100, mass: 2, hp: 45, color: '#6b7078', fuelCap: 180, desc: '180 fuel.' }; });
-register(class FreightPod extends Storage(Module) { static stats = { key: 'pod', name: 'Freight Pod', cost: 160, mass: 2.5, hp: 60, color: '#b8792a', oreCap: 30, fuelCap: 50, desc: 'Blend: 30 ore + 50 fuel, not walkable.' }; });
-const MainEngine = register(class MainEngine extends Thrust(Module) { static stats = { tend: 'engines', slots: 1, key: 'engine', name: 'Main Engine', cost: 220, mass: 2.5, hp: 60, color: '#6a707a', thrust: 240, nozzle: 1, desc: '240 kN chemical. Rotate to aim it.' }; });
+const Cockpit = register(class Cockpit extends Station(Torque(Storage(Walkable(Module)))) { static stats = { key: 'cockpit', name: 'Cockpit', cost: 0, mass: 3, hp: 90, color: '#e3e7ec', glass: true, torque: 25000, fuelCap: 20, showTank: false, gyroVisible: false, unique: true, desc: 'The helm, with a small gyro and a reserve fuel tank.' }; });
+const CargoBay = register(class CargoBay extends Storage(Walkable(Module)) { static stats = { key: 'cargo', name: 'Cargo Bay', cost: 120, mass: 2, hp: 70, color: '#e2a12b', oreCap: 40, desc: 'Hold you can walk through. Carries 40 t of ore.' }; });
+const FuelTank = register(class FuelTank extends Storage(Module) { static stats = { key: 'fuel', name: 'Fuel Tank', cost: 100, mass: 2, hp: 45, color: '#6b7078', fuelCap: 180, desc: 'Holds 180 fuel.' }; });
+register(class FreightPod extends Storage(Module) { static stats = { key: 'pod', name: 'Freight Pod', cost: 160, mass: 2.5, hp: 60, color: '#b8792a', oreCap: 30, fuelCap: 50, desc: 'Carries 30 t of ore and 50 fuel. Not walkable.' }; });
+const MainEngine = register(class MainEngine extends Thrust(Module) { static stats = { tend: 'engines', slots: 1, key: 'engine', name: 'Main Engine', cost: 220, mass: 2.5, hp: 60, color: '#6a707a', thrust: 240, nozzle: 1, desc: '240 kN chemical engine. Rotate it to aim the thrust.' }; });
 register(class HeavyEngine extends MainEngine {
-  static stats = { key: 'heavy', name: 'Heavy Engine', cost: 480, mass: 5, hp: 90, color: '#4f555e', thrust: 520, burn: 1 / 560, nozzle: 1.3, desc: 'Inherits Main Engine. 520 kN, thirsty.' };
+  static stats = { key: 'heavy', name: 'Heavy Engine', cost: 480, mass: 5, hp: 90, color: '#4f555e', thrust: 520, burn: 1 / 560, nozzle: 1.3, desc: '520 kN of thrust, but thirsty.' };
   drawBody(ctx, v) { super.drawBody(ctx, v); ctx.fillStyle = '#ffcc1a'; ctx.fillRect(-7, -6, 14, 1.5); ctx.fillStyle = '#1a1c21'; for (let i = -7; i < 7; i += 3) ctx.fillRect(i, -6, 1.5, 1.5); }
 });
-const RCSThruster = register(class RCSThruster extends MainEngine { static stats = { tend: 'rcs', slots: 1, key: 'rcs', name: 'RCS Thruster', cost: 70, mass: 0.5, hp: 35, color: '#7d8590', thrust: 60, burn: 1 / 650, nozzle: 0.5, rcs: true, desc: 'Inherits Main Engine. Small, also fires to rotate.' }; });
-const TankEngine = register(class TankEngine extends Thrust(Storage(Module)) { static stats = { tend: 'engines', slots: 1, key: 'tankengine', name: 'Tank Engine', cost: 300, mass: 3, hp: 60, color: '#8e3a32', thrust: 130, fuelCap: 60, nozzle: 0.85, desc: 'Blend: 130 kN engine with its own 60 fuel.' }; });
-register(class VectorEngine extends Torque(Thrust(Module)) { static stats = { tend: 'engines', slots: 1, key: 'vector', name: 'Vector Engine', cost: 380, mass: 3, hp: 55, color: '#545b66', thrust: 160, torque: 15000, nozzle: 0.8, desc: 'Blend: engine + gyro in one block.' }; });
+const RCSThruster = register(class RCSThruster extends MainEngine { static stats = { tend: 'rcs', slots: 1, key: 'rcs', name: 'RCS Thruster', cost: 70, mass: 0.5, hp: 35, color: '#7d8590', thrust: 60, burn: 1 / 650, nozzle: 0.5, rcs: true, desc: 'Small thruster that also fires to help you turn.' }; });
+const TankEngine = register(class TankEngine extends Thrust(Storage(Module)) { static stats = { tend: 'engines', slots: 1, key: 'tankengine', name: 'Tank Engine', cost: 300, mass: 3, hp: 60, color: '#8e3a32', thrust: 130, fuelCap: 60, nozzle: 0.85, desc: '130 kN engine with its own 60-fuel tank.' }; });
+register(class VectorEngine extends Torque(Thrust(Module)) { static stats = { tend: 'engines', slots: 1, key: 'vector', name: 'Vector Engine', cost: 380, mass: 3, hp: 55, color: '#545b66', thrust: 160, torque: 15000, nozzle: 0.8, desc: 'Engine and gyro in one block.' }; });
 register(class CruiseDrive extends Thrust(Module) {
   static stats = { tend: 'engines', slots: 1, key: 'cruise', name: 'Cruise Drive', cost: 450, mass: 4, hp: 60, color: '#3d5a80', thrust: 25, burn: 1 / 200000, nozzle: 0.9, cruise: true, desc: 'Fusion drive. Weak but sips fuel. Only outside gravity wells (C).' };
 });
@@ -707,12 +707,12 @@ const Gyroscope = register(class Gyroscope extends Torque(Module) { static stats
 const MiningLaser = register(class MiningLaser extends Miner(Module) { static stats = { key: 'laser', name: 'Mining Laser', cost: 260, mass: 1, hp: 40, color: '#6f7782', tend: 'mine', slots: 1, desc: 'Mines anything: rock, moons, planets, wrecks.' }; });
 const LandingGear = register(class LandingGear extends Gear(Module) { static stats = { key: 'gear', name: 'Landing Gear', cost: 60, mass: 0.5, hp: 80, color: '#4a4f57', desc: '+4 m/s safe touchdown each.' }; });
 register(class Door extends Walkable(Module) {
-  static stats = { key: 'door', name: 'Door', cost: 60, mass: 1, hp: 70, color: '#737b85', rotatable: true, desc: 'Walkable. Slides open when someone is within one module. On the hull it is a hatch: open, it lets sunlight in.' };
+  static stats = { key: 'door', name: 'Door', cost: 60, mass: 1, hp: 70, color: '#737b85', rotatable: true, desc: 'Slides open when someone comes near. On the outer hull it is a hatch that lets sunlight in when open.' };
   constructor(...a) { super(...a); this.caps.add('door'); this.open = 0; }
 });
-register(class Viewport extends Walkable(Module) { static stats = { key: 'window', name: 'Viewport', cost: 80, mass: 1, hp: 40, color: '#7f8a96', glass: true, desc: 'Walkable corridor with glass on the outside: sunlight shines in.' }; });
-register(class Bunk extends Walkable(Module) { static stats = { key: 'bunk', name: 'Crew Bunk', cost: 150, mass: 1.5, hp: 50, color: '#5a5066', berths: 2, desc: 'Walkable. Sleeps 2 crew. Crew without a bunk stand by.' }; });
-register(class Lab extends Walkable(Module) { static stats = { key: 'lab', name: 'Research Lab', cost: 400, mass: 2, hp: 50, color: '#3f5a66', tend: 'research', slots: 2, desc: 'Walkable workstation (2 crew). Scientists here earn research points.' }; });
+register(class Viewport extends Walkable(Module) { static stats = { key: 'window', name: 'Viewport', cost: 80, mass: 1, hp: 40, color: '#7f8a96', glass: true, desc: 'Corridor with glass on the outside, so sunlight shines in.' }; });
+register(class Bunk extends Walkable(Module) { static stats = { key: 'bunk', name: 'Crew Bunk', cost: 150, mass: 1.5, hp: 50, color: '#5a5066', berths: 2, desc: 'Sleeps 2 crew. Crew without a bunk can\'t work.' }; });
+register(class Lab extends Walkable(Module) { static stats = { key: 'lab', name: 'Research Lab', cost: 400, mass: 2, hp: 50, color: '#3f5a66', tend: 'research', slots: 2, desc: 'Workstation for 2 crew. Scientists here earn research points.' }; });
 register(class Refinery extends Storage(Module) { static stats = { key: 'refinery', name: 'Refinery', cost: 500, mass: 4, hp: 70, color: '#5a3f3f', tend: 'refine', slots: 1, fuelCap: 40, showTank: false, desc: 'Refiners turn ore into fuel here (1 t ore → 20 fuel).' }; });
 register(class JumpDrive extends Jump(Module) { static stats = { tend: 'jump', slots: 1, key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
 
@@ -4244,9 +4244,11 @@ class Game {
     if (d > s.jumpRange) return 'out of range';
     if (s.inWell || s.parked) return 'leave the gravity well first';
     if (s.fuel < this.jumpFuel(d)) return 'not enough fuel';
+    const jc = this.jumpCool; if (jc && performance.now() < jc.until) return jc.until === Infinity ? 'jump drive cooling down (updating this system)' : `jump drive cooling down (${Math.max(0.1, (jc.until - performance.now()) / 1000).toFixed(1)} s)`;
     return true;
   }
   jump(star) {
+    const t0 = performance.now();
     Background.flush(this);
     const ok = this.jumpCheck(star); if (ok !== true) { this.hud.toast('Cannot jump: ' + ok); return false; }
     const s = this.ship, d = Galaxy.dist(star, this.world.system.rec);
@@ -4261,7 +4263,7 @@ class Game {
     if (aim !== S) { const da = V.dist({ x: px, y: py }, aim.pos); if (da < aim.wellR * 1.3) { const k = aim.wellR * 1.3 / (da || 1); px = aim.pos.x + (px - aim.pos.x) * k; py = aim.pos.y + (py - aim.pos.y) * k; } }
     const rr = Math.hypot(px - S.pos.x, py - S.pos.y), vc = Math.sqrt(CFG.G * S.mass / rr), th = Math.atan2(py - S.pos.y, px - S.pos.x);
     s.unpark(); s.pos = { x: px, y: py }; s.vel = { x: S.vel.x - Math.sin(th) * vc, y: S.vel.y + Math.cos(th) * vc }; s.angVel = 0;
-    this.world.add(s); this.crew.board(s); s.cruiseMode = false;
+    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity };   // cools down once this system is caught up and saved
     this.target = sys.colonies[0] || null; this.autopilot.set('off'); this.setWarp(0);
     const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = 0; }));
     this.events.emit('jump', { to: star });
@@ -4334,6 +4336,7 @@ class Game {
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
     if (this.world.catchFrom != null) Catchup.run(this);
+    if (this.jumpCool && this.jumpCool.until === Infinity) { this.save(); const n = performance.now(); this.jumpCool.ms = n - this.jumpCool.t0; this.jumpCool.until = n + this.jumpCool.ms; }   // cooldown = time the jump's update + save took
     CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
