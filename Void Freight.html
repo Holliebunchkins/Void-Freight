@@ -1828,6 +1828,7 @@ const Fleet = {
    Open-ended: defVenture({ goal, name, tiers: [{ at, name, run(g, c, v) }] }). */
 const VENTURES = {}, defVenture = x => (VENTURES[x.goal] = x);
 const Ventures = {
+  JUMP: { after: 1, cost: 2500 },   // every company: once past its 2nd tier, a jump drive (+ a fuel tank) for its vessel, so you can call it from anywhere
   SHIP_AFTER: 86400,   // a veteran left without a vessel for a game day buys their own
   SAVINGS: 10000, SHIP_COST: 3500, CUT: 0.3, RESERVE: 20000, PAYOUT: 0.25,   // treasury: start, own ship, company share of its vessel's sales, dividend policy
   /** Money in and out of a company's treasury, with running totals. */
@@ -1976,6 +1977,15 @@ const Ventures = {
         if (ok !== false) { this.spend(c, nx.cost || 0); s.tier++; g.hud.toast(`◆ ${this.company(c)} grows: ${nx.name} (−$${(nx.cost || 0).toLocaleString()} from its treasury)`); g.save(); }
         else if (c.told.tierWait !== day) { c.told.tierWait = day; this.say(g, c, `Ready to expand ${this.company(c)} (${nx.name.toLowerCase()}), but I need a vessel to do it.`); }
       }
+    }
+    for (const c of g.roster) {   // growth milestone shared by every company: jump-capable
+      if (!c.veteran || !c.venture || c.venture.jumpFit) continue;
+      const Vt = VENTURES[c.goal], v = c.vessel && hosts.get(c.vessel), J = this.JUMP; if (!Vt || !v || v === g.ship) continue;
+      if (v.spec.jumpRating) { c.venture.jumpFit = 1; continue; }
+      if (this.st(c).tier <= J.after || this.fund(c) < J.cost) continue;
+      this.grow(v, 'jump', 1); this.grow(v, 'fuel', 1); v.refresh(); this.spend(c, J.cost); c.venture.jumpFit = 1;
+      this.say(g, c, `${this.company(c)} fitted ${v.name} with a Jump Drive and a spare tank ($${J.cost.toLocaleString()} from the treasury) — ${v.jumpRange.toFixed(1)} ly of range. Need me anywhere? Just say "${c.name.split(' ')[0]}, jump to me".`);
+      g.hud.toast(`◆ ${this.company(c)} grows: Jump drive (−$${J.cost.toLocaleString()} from its treasury)`);
     }
     if (!g.catching) for (const c of g.roster) if (c.veteran && c.venture && c.venture.staff) this.ensure(g, c, false);   // replace anyone who left (or was poached)
     if (!g.catching && g._talentDay !== day) { g._talentDay = day; this.talent(g); }
