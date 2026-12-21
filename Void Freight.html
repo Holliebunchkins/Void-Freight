@@ -1715,6 +1715,7 @@ defAction({ key: 'unload', run(g, c, v, t) { const n = moveOre(v, t); c.fwhy = n
 defAction({ key: 'load', run(g, c, v, t) { const n = moveOre(t, v); c.fwhy = n ? `loaded ${n.toFixed(1)} t` : `waiting for ore at ${t.name}`; return v.oreTotal >= v.spec.oreCap - 0.01 || (n === 0 && v.oreTotal > 0.01); } });
 defAction({ key: 'sell', run(g, c, v, t) {
   const col = t.colony, bonus = Ventures.perk(c, 'office') ? 1.15 : 1; let earned = 0, delivered = 0;
+  for (const x of Contracts.here(g)) if (x.state === 'awarded' && x.winner === c.id && x.col === col.path && x.good !== 'fuel') Contracts.fill(g, x, Contracts.draw(v, x.good, x.qty - x.delivered));   // contract goods first
   for (const k of ['iron', 'ice', 'plat']) { const n = v.takeOre(k); earned += Market.sell(col, k, n, g.world.time) * bonus; if (k !== 'plat') delivered += n; }
   col.deliver(delivered); earned = Math.floor(earned); const keep = VENTURES[c.goal] ? Math.floor(earned * Ventures.CUT) : 0; g.credits += earned - keep; if (keep) Ventures.earn(c, keep, 'trade'); c.ledger.sold = (c.ledger.sold || 0) + earned;
   if (earned) g.hud.toast(`${c.name}'s trading run: sold at ${col.name} +$${earned - keep} to you` + (keep ? `, $${keep} to ${Ventures.company(c)}` : '')); c.fwhy = `sold at ${col.name}`; return true;
@@ -1741,7 +1742,9 @@ const Fleet = {
     if (to === 'colony') {
       const near = w.system.colonies.slice().sort((a, b) => V.dist(a.pos, v.pos) - V.dist(b.pos, v.pos))[0]; if (!near) return null;
       let col = near;
-      if (v.oreTotal > 1) { const pick = Market.best(g, v.oreTotals(), v.pos); if (pick && pick.col !== near) { col = pick.col; c.told = c.told || {}; if (c.told.market !== col.path) { c.told.market = col.path; const f = Math.round((1 - Market.factor(near, 'iron', w.time)) * 100); Comms.post(g, Comms.handle(g, c), `${near.name} is glutted${f > 0 ? ` (iron −${f}%)` : ''} — taking this load to ${col.name} instead.`, 'crew'); } } }
+      const job = Contracts.here(g).find(x => x.state === 'awarded' && x.winner === c.id && x.good !== 'fuel' && v.oreTotals()[x.good] > 0.5), jc = job && w.system.colonies.find(k => k.path === job.col);
+      if (jc) col = jc;
+      else if (v.oreTotal > 1) { const pick = Market.best(g, v.oreTotals(), v.pos); if (pick && pick.col !== near) { col = pick.col; c.told = c.told || {}; if (c.told.market !== col.path) { c.told.market = col.path; const f = Math.round((1 - Market.factor(near, 'iron', w.time)) * 100); Comms.post(g, Comms.handle(g, c), `${near.name} is glutted${f > 0 ? ` (iron −${f}%)` : ''} — taking this load to ${col.name} instead.`, 'crew'); } } }
       return { colony: col, name: col.name, alive: true, boundR: 0.1, get pos() { const n = col.normal, p = col.padPos; return { x: p.x + n.x * 25, y: p.y + n.y * 25 }; }, get vel() { return col.vel; } };   // trade from orbit 25 km up: no landing needed
     }
     if (to === 'rock') {
@@ -1840,7 +1843,7 @@ const Ventures = {
   fmt(c, n) { const G = GOALS[c.goal] || {}; return G.ledger === 'sold' ? '$' + Math.round(n) : G.ledger === 'days' ? n.toFixed(1) + ' days' : Math.round(n) + ' ' + (G.ledger === 'given' ? 'fuel' : 't'); },
   line(c) {
     const V = VENTURES[c.goal]; if (!V) return ''; const s = this.st(c), nx = V.tiers[s.tier];
-    return `${this.company(c)} · treasury $${Math.floor(this.fund(c)).toLocaleString()}${s.broke ? ' (BROKE — staff standing by)' : ''} · tier ${s.tier}/${V.tiers.length}` + (nx ? ` · next: ${nx.name} at ${this.fmt(c, nx.at)} and $${(nx.cost || 0).toLocaleString()} (${this.fmt(c, this.metric(c))} so far)` : ' · fully grown');
+    return `${this.company(c)} · treasury $${Math.floor(this.fund(c)).toLocaleString()} · rep ${(s.rep == null ? 1 : s.rep).toFixed(1)}${(c.ledger || {}).contracts ? ' · ' + c.ledger.contracts + ' contracts done' : ''}${s.broke ? ' (BROKE — staff standing by)' : ''} · tier ${s.tier}/${V.tiers.length}` + (nx ? ` · next: ${nx.name} at ${this.fmt(c, nx.at)} and $${(nx.cost || 0).toLocaleString()} (${this.fmt(c, this.metric(c))} so far)` : ' · fully grown');
   },
   say(g, c, t) { Comms.post(g, Comms.handle(g, c), t, 'crew'); },
   /** Fit modules onto a structure, touching it. Engines go aft with clear space behind them. */
@@ -2039,6 +2042,117 @@ defVenture({ goal: 'racing', name: 'Racing Team', ship: 'Racer', tiers: [
   { at: 2, cost: 900, name: 'Agility refit', run: vesselGrow([['rcs', 2], ['gyro', 1]]) },
   { at: 5, cost: 1500, name: 'Fastest ship in the system', run: perk({ fast: 1 }, c => `Record run done. My trips take half the time now.`) },
 ] });
+/* ===== 10c3. CONTRACTS ==============================================
+   Colonies post delivery contracts (a good, an amount, a deadline, a
+   reward above market). For BID_WINDOW anyone can bid: companies whose
+   business fits bid by themselves; you bid at the spaceport. Lowest bid
+   wins, weighed by reputation. Deliver in time: get paid your bid, gain
+   reputation, the colony grows. Miss it: lose reputation and pay 10%. */
+const Contracts = {
+  BID_WINDOW: 6 * 3600, MAX_OPEN: 3, PENALTY: 0.1, PREMIUM: 1.5,
+  GOODS: { iron: [40, 200], ice: [40, 200], plat: [10, 40], fuel: [300, 1500] },
+  FITS: { 'mining-co': ['iron', 'ice', 'plat'], 'fuel-depot': ['fuel'], 'trading-co': ['iron', 'ice', 'plat'] },
+  list(g) { return g.contracts || (g.contracts = []); },
+  here(g) { const k = g.world.system.key; return this.list(g).filter(x => x.sys === k); },
+  col(g, x) { return g.world.system.colonies.find(c => c.path === x.col); },
+  rep(g, who) { if (who === 'you') return g.rep == null ? (g.rep = 1) : g.rep; const c = g.roster.find(k => k.id === who); return c && c.venture ? (c.venture.rep == null ? (c.venture.rep = 1) : c.venture.rep) : 1; },
+  bump(g, who, d) { if (who === 'you') g.rep = clamp(this.rep(g, 'you') + d, 0.1, 2); else { const c = g.roster.find(k => k.id === who); if (c && c.venture) c.venture.rep = clamp(this.rep(g, who) + d, 0.1, 2); } },
+  whoName(g, who) { if (who === 'you') return 'You'; const c = g.roster.find(k => k.id === who); return c ? Ventures.company(c) : 'a company'; },
+  unitName(k) { return k === 'fuel' ? 'fuel' : 't ' + CFG.ORE_NAMES[k].toLowerCase(); },
+  describe(x) { return `${Math.round(x.qty)} ${this.unitName(x.good)}`; },
+  /** Daily: each colony here may post a new contract. */
+  post(g) {
+    const t = g.world.time, day = Math.floor(t / 86400);
+    for (const col of g.world.system.colonies) {
+      const open = this.list(g).filter(x => x.col === col.path && (x.state === 'open' || x.state === 'awarded')).length;
+      if (open >= this.MAX_OPEN) continue;
+      const R = Art.rng(hashString(g.seedText + col.path + ':contract:' + day)); if (R() < 0.35) continue;
+      const goods = Object.keys(this.GOODS), good = goods[R() * goods.length | 0], [lo, hi] = this.GOODS[good], qty = Math.round(lo + (hi - lo) * R());
+      const base = good === 'fuel' ? CFG.FUEL_PRICE : CFG.PRICES[good] * col.mult[good], reward = Math.round(qty * base * this.PREMIUM / 10) * 10;
+      const x = { id: col.path + ':' + day, sys: g.world.system.key, col: col.path, colName: col.name, good, qty, reward, posted: t, deadline: t + (2 + (R() * 4 | 0)) * 86400, bids: [], state: 'open', delivered: 0, winner: null, price: 0 };
+      if (this.list(g).some(y => y.id === x.id)) continue;
+      this.list(g).push(x);
+      Comms.post(g, 'NEWS', `${col.name} posts a contract: ${this.describe(x)} within ${fmtTime(x.deadline - t)}, paying up to $${x.reward.toLocaleString()}. Bids close in ${fmtTime(this.BID_WINDOW)} — bid at its spaceport.`, 'sys');
+    }
+  },
+  /** Companies decide whether to bid: only on goods their business makes or moves, and only what they can likely deliver. */
+  companyBids(g, x) {
+    for (const c of g.roster) {
+      if (!c.veteran || !c.venture || !(this.FITS[c.goal] || []).includes(x.good) || x.bids.some(b => b.who === c.id)) continue;
+      const busy = this.list(g).filter(y => y.winner === c.id && y.state === 'awarded').length; if (busy >= 2) continue;
+      if (this.capacity(g, c, x) < x.qty) continue;   // only bid on what they can actually supply in time
+      const R = Art.rng(hashString(x.id + c.id)), price = Math.round(x.reward * (0.82 + 0.16 * R()) / 10) * 10;
+      x.bids.push({ who: c.id, price, t: g.world.time });
+    }
+  },
+  /** What a company could deliver by the deadline: stock on hand plus half its expected output (a safety margin). */
+  capacity(g, c, x) {
+    const hq = Ventures.hostOf(g, c, 'hq'), base = Ventures.hostOf(g, c, 'base'), ves = Ventures.hostOf(g, c, 'vessel'), k = x.good;
+    const stock = [...new Set([hq, base, ves].filter(Boolean))].reduce((t, a) => t + (k === 'fuel' ? a.fuel : a.oreTotals()[k] || 0), 0);
+    const staff = g.roster.filter(s => s.employer === c.id && s.state !== 'idle'), hours = Math.max(0, x.deadline - g.world.time) / 3600;
+    const rate = k === 'fuel' ? staff.filter(s => s.job === 'refine').length * 40 : k === 'plat' ? 0 : staff.filter(s => s.job === 'mine').length * 2 + (c.goal === 'mining-co' && ves ? 2 : 0);
+    return stock + rate * hours * 0.5;
+  },
+  bid(g, id, frac) {
+    const x = this.list(g).find(y => y.id === id); if (!x || x.state !== 'open') return;
+    const price = Math.round(x.reward * frac / 10) * 10; x.bids = x.bids.filter(b => b.who !== 'you'); x.bids.push({ who: 'you', price, t: g.world.time });
+    g.hud.toast(`Bid placed: $${price.toLocaleString()} for ${this.describe(x)} at ${x.colName}`); g.save();
+  },
+  award(g, x) {
+    if (!x.bids.length) { x.state = 'expired'; return; }
+    const sc = b => b.price / (0.6 + 0.4 * this.rep(g, b.who)), win = x.bids.slice().sort((a, b) => sc(a) - sc(b))[0];
+    x.winner = win.who; x.price = win.price; x.state = 'awarded';
+    Comms.post(g, 'NEWS', `${this.whoName(g, win.who)} won ${x.colName}'s ${this.describe(x)} contract at $${win.price.toLocaleString()} (${x.bids.length} bid${x.bids.length > 1 ? 's' : ''}). Due in ${fmtTime(x.deadline - g.world.time)}.`, 'sys');
+    if (win.who !== 'you' && x.bids.some(b => b.who === 'you')) g.hud.toast(`You lost the ${x.good} contract at ${x.colName} to ${this.whoName(g, win.who)}`);
+    if (win.who === 'you') g.hud.toast(`You won the ${x.good} contract at ${x.colName}: deliver ${this.describe(x)} for $${win.price.toLocaleString()}`);
+  },
+  /** Put goods toward a contract; returns how much it took. */
+  fill(g, x, n) {
+    const take = Math.min(n, x.qty - x.delivered); if (take <= 0) return 0; x.delivered += take;
+    if (x.delivered >= x.qty - 0.01) this.finish(g, x, true); return take;
+  },
+  finish(g, x, ok) {
+    x.state = ok ? 'done' : 'failed'; const col = this.col(g, x);
+    if (ok) {
+      if (x.winner === 'you') g.credits += x.price; else { const c = g.roster.find(k => k.id === x.winner); if (c) { Ventures.earn(c, x.price, 'contract'); c.ledger.contracts = (c.ledger.contracts || 0) + 1; } }
+      if (col && x.good !== 'plat' && x.good !== 'fuel') col.deliver(x.qty);
+      this.bump(g, x.winner, 0.1);
+      Comms.post(g, 'NEWS', `${this.whoName(g, x.winner)} delivered ${this.describe(x)} to ${x.colName} on time: $${x.price.toLocaleString()}.`, 'sys');
+    } else {
+      const fine = Math.round(x.price * this.PENALTY);
+      if (x.winner === 'you') g.credits = Math.max(0, g.credits - fine); else { const c = g.roster.find(k => k.id === x.winner); if (c) Ventures.spend(c, Math.min(fine, Ventures.fund(c))); }
+      this.bump(g, x.winner, -0.2);
+      Comms.post(g, 'NEWS', `${this.whoName(g, x.winner)} missed ${x.colName}'s deadline (${Math.round(x.delivered)}/${Math.round(x.qty)} delivered): −$${fine.toLocaleString()} and reputation.`, 'sys');
+    }
+  },
+  /** Take a good from a structure (ore or fuel), up to n. */
+  draw(a, k, n) {
+    if (!a || n <= 0) return 0;
+    if (k === 'fuel') { const t = Math.min(n, a.fuel); a.drainFuel(t); return t; }
+    let left = Math.min(n, a.oreTotals()[k] || 0); const got = left; for (const m of a.storage) { const t = Math.min(left, m.ore[k]); m.ore[k] -= t; left -= t; } return got - left;
+  },
+  /** You, docked: hand over what the contract needs from your hold / tanks. */
+  deliver(g, id) {
+    const x = this.list(g).find(y => y.id === id), col = g.dockColony(); if (!x || x.state !== 'awarded' || x.winner !== 'you' || !col || col.path !== x.col) return;
+    const n = this.draw(g.ship, x.good, x.qty - x.delivered); if (n <= 0) return g.hud.toast(`No ${x.good} aboard to deliver`);
+    this.fill(g, x, n); if (x.state === 'awarded') g.hud.toast(`Delivered ${Math.round(n)} — ${Math.round(x.delivered)}/${Math.round(x.qty)}`); g.hud.renderDock(); g.save();
+  },
+  tick(g, dt) {
+    const t = g.world.time, day = Math.floor(t / 86400);
+    if (g._contractDay !== day) { g._contractDay = day; this.post(g); }
+    for (const x of this.here(g)) {
+      if (x.state === 'open') { this.companyBids(g, x); if (t >= x.posted + this.BID_WINDOW) this.award(g, x); continue; }
+      if (x.state !== 'awarded') continue;
+      if (t > x.deadline) { this.finish(g, x, false); continue; }
+      if (x.winner !== 'you') {   // company freight: from HQ / base stock, about 10 t (or 200 fuel) an hour
+        const c = g.roster.find(k => k.id === x.winner); if (!c) continue;
+        const src = Ventures.hostOf(g, c, 'hq') || Ventures.hostOf(g, c, 'base'), rate = (x.good === 'fuel' ? 200 : 10) * dt / 3600;
+        const n = this.draw(src, x.good, Math.min(rate, x.qty - x.delivered)); if (n > 0) this.fill(g, x, n);
+      }
+    }
+    if (this.list(g).length > 40) g.contracts = this.list(g).filter(x => x.state === 'open' || x.state === 'awarded' || t - x.deadline < 3 * 86400);
+  },
+};
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const fmtTime = s => s > 86400 ? (s / 86400).toFixed(1) + ' d' : s > 3600 ? (s / 3600).toFixed(1) + ' h' : s > 60 ? Math.ceil(s / 60) + ' min' : Math.ceil(s) + ' s';
 
@@ -2412,7 +2526,7 @@ class GalaxyDB {
       q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1"${n.wk ? ' wk="1"' : ''}>${parts.join('')}</S>`);
     }
     const P = this.player;
-    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms><Rescued>${esc(P.rescued || '[]')}</Rescued></Player>` : '';
+    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms><Rescued>${esc(P.rescued || '[]')}</Rescued><Contracts>${esc(P.contracts || '{}')}</Contracts></Player>` : '';
     return `<G seed="${this.seed}" t="${+this.time.toFixed(2)}" v="3">${[1, 2, 3, 4].map(n => q[n].length ? `<Q n="${n}">${q[n].join('')}</Q>` : '').join('')}${pl}</G>`;
   }
   static fromXML(str) {
@@ -2427,7 +2541,7 @@ class GalaxyDB {
       for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', sv: +O.getAttribute('sv') || 0, w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
     }
     const P = kids(G, 'Player')[0];
-    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]', rescued: kids(P, 'Rescued')[0] ? kids(P, 'Rescued')[0].textContent : '[]' };
+    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]', rescued: kids(P, 'Rescued')[0] ? kids(P, 'Rescued')[0].textContent : '[]', contracts: kids(P, 'Contracts')[0] ? kids(P, 'Contracts')[0].textContent : '{}' };
     return db;
   }
 }
@@ -3703,6 +3817,16 @@ class HUD {
       <h2>CREW FOR HIRE</h2><div class="grid">${CrewSim.candidates(g, o).map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · $${CrewSim.wage(c)}/h · ${CrewSim.skillText(c)}</small></span><span><small>fee</small> $${CrewSim.wage(c) * 24}</span><button data-hire="${esc(c.id)}" ${g.credits < CrewSim.wage(c) * 24 ? 'disabled' : ''}>HIRE</button>`).join('') || '<span><small>No one looking for work today.</small></span>'}</div>`;
     $('#dockcard').querySelectorAll('[data-sell]').forEach(b => b.onclick = () => g.sell(b.dataset.sell));
     $('#dockcard').querySelectorAll('[data-hire]').forEach(b => b.onclick = () => g.hire(b.dataset.hire));
+    {
+      const xs = Contracts.list(g).filter(x => x.col === o.path && (x.state === 'open' || (x.state === 'awarded' && x.winner === 'you'))), t = g.world.time;
+      const box = document.createElement('div');
+      box.innerHTML = `<h2>CONTRACTS · YOUR REPUTATION ${Contracts.rep(g, 'you').toFixed(1)}</h2><div class="grid">${xs.map(x => { const mine = x.bids.find(b => b.who === 'you'), have = x.good === 'fuel' ? s.fuel : s.oreTotals()[x.good] || 0;
+        return x.state === 'open' ? `<span>${Contracts.describe(x)} <small>due in ${fmtTime(x.deadline - t)} · bids close in ${fmtTime(x.posted + Contracts.BID_WINDOW - t)} · ${x.bids.length} bid${x.bids.length === 1 ? '' : 's'}${mine ? ` · yours $${mine.price.toLocaleString()}` : ''}</small></span><span>up to $${x.reward.toLocaleString()}</span><span class="btns" style="margin:0">${[1, 0.9, 0.8].map(f => `<button data-bid="${esc(x.id)}" data-frac="${f}">BID $${(Math.round(x.reward * f / 10) * 10).toLocaleString()}</button>`).join('')}</span>`
+          : `<span>${Contracts.describe(x)} <small>YOURS · $${x.price.toLocaleString()} · ${Math.round(x.delivered)}/${Math.round(x.qty)} delivered · due in ${fmtTime(x.deadline - t)}</small></span><span><small>aboard</small> ${Math.floor(have)}</span><button data-deliver="${esc(x.id)}" class="hot" ${have < 0.5 ? 'disabled' : ''}>DELIVER</button>`; }).join('') || '<span><small>No contracts open here right now.</small></span>'}</div>`;
+      $('#dockcard').appendChild(box);
+      box.querySelectorAll('[data-bid]').forEach(b => b.onclick = () => { Contracts.bid(g, b.dataset.bid, +b.dataset.frac); this.renderDock(); });
+      box.querySelectorAll('[data-deliver]').forEach(b => b.onclick = () => Contracts.deliver(g, b.dataset.deliver));
+    }
     if ((g.rescued || []).length) {
       const box = document.createElement('div'); box.innerHTML = `<h2>RESCUED PASSENGERS</h2><div class="grid">${g.rescued.map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · ${CrewSim.skillText(c)}</small></span><button data-drop="${esc(c.id)}">DROP OFF +$${CFG.RESCUE_REWARD}</button><button data-rhire="${esc(c.id)}">HIRE · NO FEE</button>`).join('')}</div>`;
       $('#dockcard').querySelector('.btns').before(box);
@@ -3780,6 +3904,7 @@ class Game {
     this.credits = P ? P.credits : CFG.START_CREDITS; this.research = P && P.research || 0; this.paid = true;
     try { this.roster = (P && P.crew ? JSON.parse(P.crew) : []).map(c => CrewSim.upgrade(c)); } catch (_) { this.roster = []; }
     try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; }
+    try { const K = P && P.contracts ? JSON.parse(P.contracts) : {}; this.contracts = K.list || []; this.rep = K.rep == null ? 1 : K.rep; } catch (_) { this.contracts = []; this.rep = 1; } this._contractDay = null;
     try { this.rescued = (P && P.rescued ? JSON.parse(P.rescued) : []).map(c => Object.assign(CrewSim.upgrade(c), { rescued: true })); } catch (_) { this.rescued = []; } this.unread = 0; this.commsPending = null;
     this.ship = P ? Assembly.fromString(P.mods) : new Assembly(); this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
     this.design = P ? P.design : this.ship.serialize();
@@ -4094,7 +4219,7 @@ class Game {
     if (this.sm.cur.paused) return;
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
-    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Comms.after(this);
+    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
     if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
@@ -4132,7 +4257,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
@@ -4142,7 +4267,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
