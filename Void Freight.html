@@ -297,6 +297,14 @@ const CFG = Object.freeze({
   ORE_COLORS: { iron: '#9a7a62', ice: '#a8e2f6', plat: '#e8d77a' },
   FUEL_PRICE: 1.5, REPAIR_PRICE: 2, TOW_PRICE: 150, SELL_BACK: 0.8, JUMP_FUEL_PER_LY: 2,
   COLONY_LEVELS: [0, 150, 400, 900, 1800, 3500, 6000, 10000],
+  // control dead-bands: commands below these are cut to zero; a settled controller stays quiet until
+  // the error grows past the (larger) wake threshold — hysteresis, so it can't chatter on the edge
+  ROT_SETTLE: 0.003, ROT_WAKE: 0.015,         // rad: aim error to settle / to wake up again
+  SPIN_SETTLE: 0.006, SPIN_WAKE: 0.03,        // rad/s: spin rate to settle / to wake up again
+  RATE_DEADBAND: 0.003,                       // rad/s: spin-rate errors smaller than this are ignored
+  TORQUE_MIN: 0.02,                           // gyro throttle below this is cut
+  THRUST_ON: 0.03, THRUST_OFF: 0.012,         // thruster throttle needed to light / below which a lit one cuts out
+  COAST_WAKE: 2.5,                            // translation: coasting resumes burning at this × the coast threshold
   START_CREDITS: 5000000, MAX_DERELICTS: 40,
   SAVE_KEY: 'voidfreight.v3',
 });
@@ -922,11 +930,12 @@ class Assembly extends Body {
       if (!fuelOK || !allowed(t)) { t.throttle = 0; continue; }
       const f = t.force, lin = f.x * L.x + f.y * L.y, tn = t._tau / maxTau;
       t.throttle = t.stats.rcs ? clamp(lin + Q * tn * 1.5, 0, 1) : (lin > 0.02 ? clamp(lin + Q * tn * lin, 0, 1) : 0);
-      if (t.throttle < 0.02) t.throttle = 0;   // dead-band: tiny corrections never unpark a resting ship
+      if (t.throttle < (t.wasOn ? CFG.THRUST_OFF : CFG.THRUST_ON)) t.throttle = 0;   // dead-band with hysteresis: no flicker, and tiny corrections never unpark a resting ship
+      t.wasOn = t.throttle > 0;
     }
-    for (const g of this.gyros) g.throttle = clamp(Q, -1, 1);
+    for (const g of this.gyros) g.throttle = Math.abs(Q) < CFG.TORQUE_MIN ? 0 : clamp(Q, -1, 1);
   }
-  rateCmd(rate) { const a = Math.max(0.3, this.spec.angAccel); return clamp((rate - this.angVel) * 4 / a, -1, 1); }
+  rateCmd(rate) { const a = Math.max(0.3, this.spec.angAccel), err = rate - this.angVel; if (Math.abs(err) < CFG.RATE_DEADBAND) return 0; return Math.sign(err) * clamp(Math.abs(err) * 4 / a, CFG.TORQUE_MIN * 1.05, 1); }   // outside the dead-band, always at least enough to act
   activeAxis() { return this.cruiseMode && !this.inWell && this.spec.cruiseAxis.thrust ? this.spec.cruiseAxis : this.spec.axis; }
 
   preStep(dt, world) {
@@ -1501,7 +1510,13 @@ class Autopilot {
   set(mode) { this.hold = mode === 'stop'; this.rot = this.move = mode === 'approach'; this.phase = ''; }
   /** Angle that points the main engine axis's "forward" at a world point. */
   faceAngle(ship, p) { const ax = ship.spec.axis.thrust > 0 ? ship.spec.axis : { x: 0, y: -1 }; return Math.atan2(p.y - ship.pos.y, p.x - ship.pos.x) - Math.atan2(ax.y, ax.x); }
-  angleCmd(ship, a) { const e = wrapAngle(a - ship.angle), al = Math.max(0.3, ship.spec.angAccel); return ship.rateCmd(Math.sign(e) * Math.min(2.2, Math.sqrt(2 * al * 0.5 * Math.abs(e)))); }
+  angleCmd(ship, a) {
+    const e = wrapAngle(a - ship.angle), ae = Math.abs(e), aw = Math.abs(ship.angVel), al = Math.max(0.3, ship.spec.angAccel);
+    if (this.rotSettled) { if (ae < CFG.ROT_WAKE && aw < CFG.SPIN_WAKE) return 0; this.rotSettled = false; }
+    if (ae < CFG.ROT_SETTLE && aw < CFG.SPIN_SETTLE) { this.rotSettled = true; return 0; }
+    // braking curve far out, a gentle linear slope close in (the old pure √ curve had infinite gain at 0 → limit cycle)
+    return ship.rateCmd(Math.sign(e) * Math.min(2.2, Math.sqrt(al * ae), 2 * ae));
+  }
   /**
    * Track a desired velocity. Only the gravity DIFFERENCE between ship and reference point
    * is fought (refPos = where the target is), so rendezvous in orbit costs almost nothing —
@@ -1515,17 +1530,19 @@ class Autopilot {
     if (this.noRot) {   // translate lock only: push along the wanted direction with whatever thrusters face it, never turn
       if (am < 1e-7) return { L: { x: 0, y: 0 }, Q: null };
       const s = Math.min(1, am / Math.max(1e-9, Math.max(axis.thrust, 1) * 1e-3 / ship.mass)), l = V.rot(ax / am, ay / am, -ship.angle);
-      return s < (this.fine ? 0.006 : 0.035) ? { L: { x: 0, y: 0 }, Q: null } : { L: { x: l.x * s, y: l.y * s }, Q: null };
+      return this.coast(s) ? { L: { x: 0, y: 0 }, Q: null } : { L: { x: l.x * s, y: l.y * s }, Q: null };
     }
     if (axis.thrust <= 0 || am < 1e-7) return { L: { x: 0, y: 0 }, Q: ship.rateCmd(0) };
     const want = Math.atan2(ay, ax) - Math.atan2(axis.y, axis.x);
     const err = Math.abs(wrapAngle(want - ship.angle)), warped = world.warp > 1;
     let s = Math.min(1, am / Math.max(1e-9, axis.thrust * 1e-3 / ship.mass));
-    if (s < (this.fine ? 0.006 : 0.035)) return { L: { x: 0, y: 0 }, Q: warped ? 0 : this.angleCmd(ship, want), snap: warped ? want : null };   // coast: small errors wait
+    if (this.coast(s)) return { L: { x: 0, y: 0 }, Q: warped ? 0 : this.angleCmd(ship, want), snap: warped ? want : null };   // coast: small errors wait
     if (!warped) { if (err > 0.6) s *= 0.1; else if (err > 0.25) s *= 0.5; }
     const l = V.rot(ax / am, ay / am, warped ? -want : -ship.angle);
     return { L: { x: l.x * s, y: l.y * s }, Q: warped ? 0 : this.angleCmd(ship, want), snap: warped ? want : null };
   }
+  /** Translation dead-band with hysteresis: small corrections wait, and once coasting it takes a clearly bigger error to burn again. */
+  coast(s) { const thr = this.fine ? 0.006 : 0.035; this.coasting = s < (this.coasting ? thr * CFG.COAST_WAKE : thr); return this.coasting; }
   stopCmd(ship, world, dt) { const d = world.dominant(ship.pos); return this.steer(ship, world, d.vel, dt, d.pos); }
   approachVel(ship, world, tp, tv, stopD, allowLow) {
     const sx = ship.pos.x, sy = ship.pos.y;
