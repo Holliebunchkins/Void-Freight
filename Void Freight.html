@@ -2318,6 +2318,19 @@ const Summon = {
     }
   },
 };
+/** Errors on screen (tap to hide), each kind once, so a player can send a screenshot. */
+const Oops = {
+  seen: new Set(),
+  report(where, e) {
+    const msg = (e && e.message) || String(e), at = ((e && e.stack) || '').match(/:(\d+):(\d+)\)?\s*(\n|$)/), key = where + msg;
+    console.error('[' + where + ']', e);
+    if (this.seen.has(key)) return; this.seen.add(key);
+    let el = document.getElementById('oops');
+    if (!el) { el = document.createElement('div'); el.id = 'oops'; el.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99;background:#5a0d14;color:#fff;font:12px/1.4 monospace;padding:8px 10px;border-radius:10px;white-space:pre-wrap;max-height:40vh;overflow:auto'; el.onclick = () => { el.remove(); }; document.body.appendChild(el); }
+    el.textContent += (el.textContent ? '\n' : 'Something went wrong (tap to hide) — please screenshot this:\n') + `• ${where}: ${msg}${at ? ' (line ' + at[1] + ')' : ''}`;
+  },
+};
+window.addEventListener('error', e => Oops.report('script', e.error || e.message));
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const fmtTime = s => s > 86400 ? (s / 86400).toFixed(1) + ' d' : s > 3600 ? (s / 3600).toFixed(1) + ' h' : s > 60 ? Math.ceil(s / 60) + ' min' : Math.ceil(s) + ' s';
 
@@ -4426,11 +4439,13 @@ class Game {
     if (this.sm.cur.paused) return;
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
-    if (this.world.catchFrom != null) Catchup.run(this);
+    if (this.world.catchFrom != null) { try { Catchup.run(this); } catch (e) { this.world.catchFrom = null; this.catching = false; Oops.report('catch-up', e); } }
     for (const b of this.world.free) if (b.heat > 0 && b !== this.ship) b.heat = Math.max(0, b.heat - dt * this.jumpCoolRate(b.sid).rate);   // other vessels' drives
     if (this.jumpCool && this.jumpCool.heat > 0) this.jumpCool.heat = Math.max(0, this.jumpCool.heat - dt * this.jumpCoolRate().rate);
     if (this.jumpCool && this.jumpCool.until === Infinity) { this.save(); const n = performance.now(); this.jumpCool.ms = n - this.jumpCool.t0; this.jumpCool.until = n + this.jumpCool.ms; }   // cooldown = time the jump's update + save took
-    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Summon.tick(this); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
+    const G = (name, f) => { try { f(); } catch (e) { Oops.report(name, e); } };   // one broken system never stops the rest
+    G('crew pay', () => CrewSim.pay(this, dt)); G('crew', () => CrewSim.tick(this)); G('fleet', () => Fleet.tick(this, dt)); G('summon', () => Summon.tick(this));
+    G('companies', () => Ventures.tick(this, dt)); G('contracts', () => Contracts.tick(this, dt)); G('comms', () => Comms.after(this)); G('background', () => Background.tick(this));
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
     if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
@@ -4438,6 +4453,10 @@ class Game {
     this.time += dt / this.world.warp;
   }
   frame(ts) {
+    requestAnimationFrame(t => this.frame(t));   // first, so an error below can't stop the game
+    try { this.frameBody(ts); } catch (e) { Oops.report('frame', e); }
+  }
+  frameBody(ts) {
     const real = Math.min(0.25, (ts - (this.last || ts)) / 1000); this.last = ts;
     if (real > 0) this.fps = lerp(this.fps, 1 / real, 0.05);
     let steps = 0;
@@ -4461,7 +4480,6 @@ class Game {
     this.camera.update(this, real, this.renderer.cv.width, this.renderer.cv.height);
     this.renderer.render(this);
     this.hud.update(real);
-    requestAnimationFrame(t => this.frame(t));
   }
   save() {
     if (!this.started) return '';
