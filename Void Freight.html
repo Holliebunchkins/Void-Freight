@@ -1545,8 +1545,17 @@ const CrewSim = {
         const job = JOBS[c.job] || JOBS.idle, R = ROLES[c.role];
         const why = !g.paid ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard' : !R || !R.jobs.includes(job.key) && job.key !== 'idle' ? 'not trained for that' : job.run(a, c, dt, g, 0.6 + 0.2 * c.skill);
         c.state = why ? 'idle' : 'working'; c.why = why || job.verb; c.homeName = a.name; c.sys = g.world.system.key;
+        if (!why) this.learn(g, c, dt);
       });
     }
+  },
+  /** Hours of real work needed to go from this skill to the next (1 to 2: 6 h ... 4 to 5: 24 h). */
+  xpNeed(c) { return 6 * c.skill; },
+  /** Crew get better at what they do: working hours build experience, then skill (max 5 stars). */
+  learn(g, c, dt) {
+    if (c.skill >= 5) { c.xp = 0; return; }
+    c.xp = (c.xp || 0) + dt / 3600;
+    while (c.skill < 5 && c.xp >= this.xpNeed(c)) { c.xp -= this.xpNeed(c); c.skill++; g.hud.toast(`${c.name} is now ${'★'.repeat(c.skill)} ${ROLES[c.role] ? ROLES[c.role].name : ''} — works faster`); }
   },
   /** Daily wages, charged continuously. Out of money: everyone stands by (nobody quits). */
   pay(g, dt) {
@@ -2816,7 +2825,7 @@ class HUD {
     card.innerHTML = `<h1>CREW · ${R.length}</h1>
       <p>Payroll $${day}/day · ${g.paid ? 'paid' : '<b style="color:#ff6a5a">UNPAID — crew standing by</b>'} · research ${g.research.toFixed(1)} pts</p>
       ${R.map(c => { const Ro = ROLES[c.role] || { name: c.role, jobs: [] }, homes = g.crewHomes(c);
-        return `<div class="crow"><span>${esc(c.name)} <small>${Ro.name} · ${'★'.repeat(c.skill)} · $${c.wage}/day</small></span>
+        return `<div class="crow"><span>${esc(c.name)} <small>${Ro.name} · ${'★'.repeat(c.skill)}${c.skill < 5 ? ` <span data-xp="${esc(c.id)}">${Math.floor((c.xp || 0) / CrewSim.xpNeed(c) * 100)}%</span> to next` : ' max'} · $${c.wage}/day</small></span>
         <select data-job="${esc(c.id)}">${[...Ro.jobs, 'idle'].map(j => `<option value="${j}" ${c.job === j ? 'selected' : ''}>${JOBS[j].name}</option>`).join('')}</select>
         <select data-home="${esc(c.id)}" ${homes.length < 2 ? 'disabled' : ''}>${homes.map(([sid, n]) => `<option value="${esc(sid)}" ${c.home === sid ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <span class="st ${c.state || ''}" data-st="${esc(c.id)}">${esc(c.why || '…')}</span></div>`; }).join('') || '<p>No crew yet. Hire at a colony spaceport (P).</p>'}
@@ -2850,7 +2859,7 @@ class HUD {
   toast(msg) { this.el.toast.textContent = msg; this.toastT = 3; }
   update(dt) {
     this.toastT -= dt; if (this.toastT <= 0) this.el.toast.textContent = '';
-    if (!$('#crewm').hidden && (this.ct = (this.ct || 0) - dt) <= 0) { this.ct = 0.5; for (const c of this.game.roster) { const el = $('#crewcard').querySelector(`[data-st="${CSS.escape(c.id)}"]`); if (el) { el.textContent = c.why || '…'; el.className = 'st ' + (c.state || ''); } } }
+    if (!$('#crewm').hidden && (this.ct = (this.ct || 0) - dt) <= 0) { this.ct = 0.5; for (const c of this.game.roster) { const el = $('#crewcard').querySelector(`[data-st="${CSS.escape(c.id)}"]`); if (el) { el.textContent = c.why || '…'; el.className = 'st ' + (c.state || ''); } const xe = $('#crewcard').querySelector(`[data-xp="${CSS.escape(c.id)}"]`); if (xe) xe.textContent = Math.floor((c.xp || 0) / CrewSim.xpNeed(c) * 100) + '%'; } }
     if ((this.t -= dt) > 0) return; this.t = 0.1;
     const g = this.game, s = g.ship, e = this.el, w = g.world, ref = w.dominant(s.pos), near = w.nearestSurface(s.pos, s);
     e.cr.textContent = '$' + Math.floor(g.credits).toLocaleString('en-US');
@@ -3215,7 +3224,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skill: c.skill, wage: c.wage, job: c.job, home: c.home, homeName: c.homeName, sys: c.sys }))) };
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skill: c.skill, xp: +(c.xp || 0).toFixed(3), wage: c.wage, job: c.job, home: c.home, homeName: c.homeName, sys: c.sys }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
