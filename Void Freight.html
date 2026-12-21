@@ -322,7 +322,7 @@ const CFG = Object.freeze({
   TORQUE_MIN: 0.02,                           // gyro throttle below this is cut
   THRUST_ON: 0.03, THRUST_OFF: 0.012,         // thruster throttle needed to light / below which a lit one cuts out
   COAST_WAKE: 2.5,                            // translation: coasting resumes burning at this × the coast threshold
-  START_CREDITS: 5000000, MAX_DERELICTS: 40, CLAIM_RANGE: 500, BUBBLE: 500, BUILD_RANGE: 5, BUILD_RELV: 0.05, RESCUE_RANGE: 0.5, RESCUE_RELV: 0.02, RESCUE_REWARD: 1500,
+  START_CREDITS: 5000000, MAX_DERELICTS: 40, CLAIM_RANGE: 500, BUBBLE: 500, BUILD_RANGE: 5, BUILD_RELV: 0.05, RESCUE_RANGE: 0.5, RESCUE_RELV: 0.02, RESCUE_REWARD: 1500, FLEET_REFUEL_AT: 0.25, FLEET_FUEL_PER_KM: 0.25, FLEET_RESERVE: 0.3, TENDER_TIME: 3600, TENDER_MULT: 2,
   SAVE_KEY: 'voidfreight.v3',
 });
 const CELL = CFG.CELL, LY = CFG.LY_KM, AU = CFG.AU_KM;
@@ -1634,7 +1634,7 @@ const CrewSim = {
 const GOALS = {}, BEHAVIORS = {}, ACTIONS = {};
 const defGoal = x => (GOALS[x.key] = x), defBehavior = x => (BEHAVIORS[x.key] = x), defAction = x => (ACTIONS[x.key] = x);
 defGoal({ key: 'mining-co', name: 'Found a mining company', role: 'miner', behavior: 'miner', ledger: 'mined', unit: 't mined' });
-defGoal({ key: 'fuel-depot', name: 'Run a fuel depot', role: 'refiner', behavior: 'station', ledger: 'days', unit: 'days on station' });
+defGoal({ key: 'fuel-depot', name: 'Run a fuel depot', role: 'refiner', behavior: 'tanker', ledger: 'given', unit: 'fuel delivered' });
 defGoal({ key: 'shipyard', name: 'Open a shipyard', role: 'engineer', behavior: 'escort', ledger: 'days', unit: 'days flying with you' });
 defGoal({ key: 'colony', name: 'Colonize and research', role: 'scientist', behavior: 'station', ledger: 'days', unit: 'days on station' });
 defGoal({ key: 'racing', name: 'Fly the fastest ship', role: 'mechanic', behavior: 'escort', ledger: 'days', unit: 'days flying with you' });
@@ -1643,8 +1643,28 @@ defBehavior({ key: 'escort', name: 'Escort you', legs: [{ to: 'player', do: 'fol
 defBehavior({ key: 'station', name: 'Keep station at base', legs: [{ to: 'base', do: 'wait' }] });
 defBehavior({ key: 'miner', name: 'Mine and deliver to base', legs: [{ to: 'rock', do: 'mine' }, { to: 'base', do: 'unload' }] });
 defBehavior({ key: 'hauler', name: 'Haul base ore to a colony', legs: [{ to: 'base', do: 'load' }, { to: 'colony', do: 'sell' }] });
+defBehavior({ key: 'tanker', name: 'Tanker: bring you fuel', legs: [{ to: 'fuel', do: 'refuel', fuelLeg: true }, { to: 'player', do: 'givefuel', fuelLeg: true }] });
 const moveOre = (from, to) => { let n = 0; for (const k of ['iron', 'ice', 'plat']) { const have = from.oreTotals()[k]; if (have <= 0) continue; const put = to.addOre(k, have); if (put > 0) { let left = put; for (const m of from.storage) { const t = Math.min(left, m.ore[k]); m.ore[k] -= t; left -= t; } n += put; } } return n; };
 defAction({ key: 'follow', run: () => false, why: () => 'escorting you' });
+/** Fill the vessel's tanks: from the base's tanks if it has fuel, else bought at a colony with your credits. */
+defAction({ key: 'refuel', why: (c, t) => 'refuelling at ' + t.name, run(g, c, v, t) {
+  const room = v.spec.fuelCap - v.fuel, who = c.name.split(' ')[0]; if (room < 0.5) { c.fwhy = 'tanks full'; return true; }
+  if (t.colony) {
+    const amt = Math.min(room, g.credits / CFG.FUEL_PRICE); if (amt < 0.5) { c.fwhy = `can't afford fuel at ${t.name}`; return false; }
+    const cost = Math.ceil(amt * CFG.FUEL_PRICE); v.addFuel(amt); g.credits = Math.max(0, g.credits - cost); c.ledger.fuelBought = (c.ledger.fuelBought || 0) + cost;
+    Comms.post(g, who, `Topped up at ${t.name}: ${amt | 0} fuel for $${cost}.`, 'crew'); c.fwhy = `refuelled at ${t.name}`; return true;
+  }
+  const amt = Math.min(room, t.fuel); if (amt < 0.5) { c.fwhy = `${t.name} has no fuel`; return true; }
+  t.drainFuel(amt); v.addFuel(amt); Comms.post(g, who, `Topped up from ${t.name}'s tanks: ${amt | 0} fuel.`, 'crew'); c.fwhy = `refuelled at ${t.name}`; return true;
+} });
+/** Tanker: pass fuel to your ship while alongside, keeping a reserve to get home. */
+defAction({ key: 'givefuel', why: () => 'fuelling your ship', run(g, c, v) {
+  const s = g.ship, room = s.spec.fuelCap - s.fuel, spare = v.fuel - v.spec.fuelCap * CFG.FLEET_RESERVE;
+  if (spare < 0.5) return true;   // empty: go fetch more
+  if (room < 0.5) { c.fwhy = 'alongside with fuel · your tanks are full'; return false; }
+  const n = Math.min(room, spare); v.drainFuel(n); s.addFuel(n); c.ledger.given = (c.ledger.given || 0) + n;
+  Comms.post(g, c.name.split(' ')[0], `Fuel transferred: ${n | 0} into your tanks.`, 'crew'); g.hud.toast(`${c.name} fuelled your ship +${n | 0}`); return v.fuel - v.spec.fuelCap * CFG.FLEET_RESERVE < 0.5;
+} });
 defAction({ key: 'wait', run: (g, c) => { c.ledger.days = (c.ledger.days || 0); return false; }, why: (c, t) => 'keeping station at ' + t.name });
 defAction({ key: 'mine', run(g, c, v, t, dt) {
   if (!hasPart(v, 'laser')) { c.fwhy = 'vessel needs a Mining Laser'; return false; }
@@ -1678,6 +1698,7 @@ const Fleet = {
     const w = g.world;
     if (to === 'player') return g.ship;
     if (to === 'base') { const b = c.base && w.free.find(x => x.sid === c.base && x.alive); return b && b !== v ? b : null; }
+    if (to === 'fuel') { const b = this.resolve(g, c, v, 'base'); return b && b.fuel >= 1 ? b : this.resolve(g, c, v, 'colony'); }   // base tanks first, else buy at a colony
     if (to === 'colony') {
       const col = w.system.colonies.slice().sort((a, b) => V.dist(a.pos, v.pos) - V.dist(b.pos, v.pos))[0]; if (!col) return null;
       return { colony: col, name: col.name, alive: true, boundR: 0.1, get pos() { const n = col.normal, p = col.padPos; return { x: p.x + n.x * 25, y: p.y + n.y * 25 }; }, get vel() { return col.vel; } };   // trade from orbit 25 km up: no landing needed
@@ -1716,7 +1737,19 @@ const Fleet = {
       if (!v) { c.fwhy = 'away with ' + (c.vesselName || 'their vessel'); continue; }
       c.vesselName = v.name; v.captain = c.id;
       if (!v.hasHelm) { c.fwhy = `${v.name} has no cockpit`; continue; }
-      const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, st = c.fs || (c.fs = { leg: 0, eta: null }), leg = B.legs[st.leg % B.legs.length], A = ACTIONS[leg.do];
+      const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, st = c.fs || (c.fs = { leg: 0, eta: null }), cap = v.spec.fuelCap, who = c.name.split(' ')[0];
+      let leg = B.legs[st.leg % B.legs.length];
+      if (st.tender != null) {   // out of fuel: a tender from the nearest colony is on its way
+        if (g.world.time < st.tender) { c.fwhy = `out of fuel · tender arrives in ${fmtTime(st.tender - g.world.time)}`; this.idle(v); continue; }
+        const amt = Math.min(cap * 0.5, g.credits / (CFG.FUEL_PRICE * CFG.TENDER_MULT));
+        if (amt < 0.5) { c.fwhy = 'out of fuel · can\'t pay the tender'; this.idle(v); continue; }
+        v.addFuel(amt); g.credits = Math.max(0, g.credits - Math.ceil(amt * CFG.FUEL_PRICE * CFG.TENDER_MULT)); st.tender = null;
+        Comms.post(g, who, `Tender's been. ${amt | 0} fuel aboard ($${Math.ceil(amt * CFG.FUEL_PRICE * CFG.TENDER_MULT)}). Heading to refuel properly.`, 'crew'); st.refuel = true; st.here = false;
+      }
+      if (!st.refuel && cap > 0 && v.fuel < cap * CFG.FLEET_REFUEL_AT && !leg.fuelLeg) { st.refuel = true; st.here = false; st.eta = null; if (v.fuel >= 0.01) Comms.post(g, who, `Running low on fuel (${Math.round(v.fuel / cap * 100)}%) — breaking off to top up.`, 'crew'); }
+      if (st.refuel) leg = { to: 'fuel', do: 'refuel' };
+      if (leg.do === 'refuel' && cap - v.fuel < 0.5) { if (st.refuel) st.refuel = false; else st.leg++; st.here = false; st.eta = null; continue; }   // already full: skip the trip
+      const A = ACTIONS[leg.do];
       const t = this.resolve(g, c, v, leg.to);
       if (!t) { c.fwhy = leg.to === 'base' ? 'needs a base: pick one in the roster' : 'nowhere to go: no ' + leg.to; this.idle(v); continue; }
       v.gravLock = true;   // arcade transit; real physics again when they are released
@@ -1724,14 +1757,14 @@ const Fleet = {
       let here = st.here || (!v.sleep && this.arrived(v, t));
       if (st.here && !v.sleep && V.dist(v.pos, t.pos) - (t.boundR || 0) > 10) here = st.here = false;   // drifted off: fly back
       if (!here && v.sleep) {   // off-screen: the leg takes time on the clock
-        if (st.eta == null) st.eta = g.world.time + V.dist(v.pos, t.pos) / this.SPEED + 30;
-        if (g.world.time >= st.eta) { this.jump(g, v, t); here = true; } else { c.fwhy = `en route to ${t.name} · ${fmtTime(st.eta - g.world.time)}`; continue; }
+        if (st.eta == null) { st.dist = V.dist(v.pos, t.pos); st.eta = g.world.time + st.dist / this.SPEED + 30; }
+        if (g.world.time >= st.eta) { v.drainFuel(Math.min(v.fuel, (st.dist || 0) * CFG.FLEET_FUEL_PER_KM)); this.jump(g, v, t); here = true; } else { c.fwhy = `en route to ${t.name} · ${fmtTime(st.eta - g.world.time)}`; continue; }
       }
-      if (!here && v.fuel < 0.01) { c.fwhy = `${v.name} is out of fuel`; this.idle(v); continue; }
+      if (!here && v.fuel < 0.01) { st.tender = g.world.time + CFG.TENDER_TIME; Comms.post(g, who, `${v.name} is dry. Calling a fuel tender from the nearest colony — about ${fmtTime(CFG.TENDER_TIME)}, double the usual price.`, 'crew'); c.fwhy = `${v.name} is out of fuel`; this.idle(v); continue; }
       if (!here) { this.fly(g, v, t, dt); c.fwhy = `${leg.do === 'follow' ? 'catching up with you' : 'flying to ' + t.name} · ${fmtDist(V.dist(v.pos, t.pos))}`; st.eta = null; continue; }
-      if (!v.sleep) { if (leg.do === 'follow') this.fly(g, v, t, dt); else this.idle(v); }
+      if (!v.sleep) { if (leg.do === 'follow' || leg.do === 'givefuel') this.fly(g, v, t, dt); else this.idle(v); }
       st.eta = null; st.here = true; c.fwhy = A.why ? A.why(c, t) : leg.do;
-      if (A.run(g, c, v, t, dt)) { st.leg++; st.here = false; }
+      if (A.run(g, c, v, t, dt)) { if (st.refuel) st.refuel = false; else st.leg++; st.here = false; }
     }
   },
 };
@@ -1754,6 +1787,8 @@ const Comms = {
     { re: /\b(escort|follow|guard|cover|wing(man)?)\b/, act: 'beh', beh: 'escort' },
     { re: /\b(haul|trade|trading|sell|deliver to (a |the )?colony|freight)\b/, act: 'beh', beh: 'hauler' },
     { re: /\b(keep station|hold station|stay|wait|park)\b/, act: 'beh', beh: 'station' },
+    { re: /\b(tanker|fuel run|bring (me )?(some )?fuel|deliver fuel|fuel me)\b/, act: 'beh', beh: 'tanker' },
+    { re: /\b(refuel\w*|top (up|off)|tank up|get (some )?fuel|fill (her )?up)\b/, act: 'refuel' },
     { re: /\b(use|make|set) .+ (as )?(your |the )?base\b|\bbase (at|on|is)\b/, act: 'base' },
     { re: /\b(move|go|transfer|relocate|board|ship out|head over|report to|live on)\b/, act: 'move' },
     { re: /\b(stand ?by|idle|rest|relax|stop( work(ing)?)?|take (a|the) break|knock off)\b/, act: 'job', job: 'idle' },
@@ -1852,6 +1887,8 @@ const Comms = {
         if (!ok) { this.say(g, c, 'cant', { why: `I need a ride — bring your ship alongside ${place.a.name} (within ${CFG.BUILD_RANGE} km, matched speed)` }); continue; }
         c.home = place.sid; c.pendingReport = true; this.say(g, c, 'moved', { place: place.a.name }); continue;
       }
+      if (act === 'refuel' && !c.vessel) { this.say(g, c, 'cant', { why: c.veteran ? 'I need a vessel first' : 'I don\'t fly a vessel — tell me to refine if you want fuel made' }); continue; }
+      if (act === 'refuel') { const v = CrewSim.hosts(g).get(c.vessel); if (v && v.spec.fuelCap - v.fuel < 0.5) { this.say(g, c, 'cant', { why: 'tanks are already full' }); continue; } c.fs = c.fs || { leg: 0, eta: null }; c.fs.refuel = true; c.fs.here = false; c.fs.eta = null; this.say(g, c, 'ack', { doing: 'heading off to refuel' }); continue; }
       if (!c.veteran && ['captain', 'release', 'beh', 'base'].includes(act)) { this.say(g, c, 'cant', { why: 'only a veteran can captain a vessel — I still have skills to master' }); continue; }
       if (act === 'captain') {
         const v = place && place.sid !== 'ship' ? place.a : null;
@@ -1895,7 +1932,7 @@ const Comms = {
   /** Tap orders: build the same sentence you could type. */
   chips(g) {
     const who = [...g.roster.map(c => c.name.split(' ')[0]), 'Everyone'];
-    const what = ['mine', 'refine', 'repair', 'research', 'tune engines', 'tune RCS', 'tune gyros', 'calibrate jump drive', 'stand by', 'status', 'move to', 'take command of', 'escort me', 'haul ore', 'keep station', 'use as base'];
+    const what = ['mine', 'refine', 'repair', 'research', 'tune engines', 'tune RCS', 'tune gyros', 'calibrate jump drive', 'stand by', 'status', 'move to', 'take command of', 'escort me', 'haul ore', 'keep station', 'refuel', 'bring me fuel', 'use as base'];
     const where = [...CrewSim.hosts(g)].map(([sid, a]) => sid === 'ship' ? 'my ship' : a.name);
     return { who, what, where };
   },
