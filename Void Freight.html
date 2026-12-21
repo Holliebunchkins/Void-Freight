@@ -72,6 +72,9 @@ body:is([data-state=dock],[data-state=build],[data-state=galaxy]) :is(#touch,#hi
 .card p{margin:4px 0;color:var(--ink);text-transform:none;letter-spacing:.02em}
 .card .grid{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 12px;align-items:center}
 .card .grid small{color:var(--dim)}
+.card .crow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px;align-items:center;padding:6px 0;border-bottom:1px solid #222}
+.card .crow small{color:var(--dim)}.card .crow .st{grid-column:1/-1;font-size:13px}.card .crow .st.idle{color:#ff9966}.card .crow .st.working{color:#7dffb0}
+.card select{background:#000;color:var(--peach);border:1px solid #444;border-radius:8px;font:inherit;padding:2px 6px;max-width:44vw}
 .card .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;justify-content:flex-end}
 .card .btns button{min-width:120px}
 .prog{height:14px;background:#1c1622;border-radius:7px;margin:6px 0;overflow:hidden}
@@ -170,6 +173,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
   <button id="b-cruise" data-tap="cruise">CRUISE</button>
   <button data-tap="galaxy">GALAXY</button>
   <button id="b-build" data-tap="build">BUILD</button>
+  <button id="b-crew" data-tap="crew">CREW</button>
   <button id="b-port" class="hot" data-tap="port" hidden>PORT</button>
   <button id="b-tow" class="red" data-tap="tow" hidden>TOW $150</button>
 </div>
@@ -193,6 +197,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
 </div>
 
 <div id="dock" class="modal" hidden><div class="card" id="dockcard"></div></div>
+<div id="crewm" class="modal" hidden><div class="card" id="crewcard"></div></div>
 
 <div id="build" hidden>
   <div id="btools">
@@ -241,7 +246,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
       <div><b>G</b> galaxy map + jump</div>
       <div><b>TAB</b> target · <b>T</b> full autopilot</div>
       <div><b>Y</b> rotation lock · <b>U</b> move lock</div>
-      <div><b>K</b> gravity lock · <b>O</b> orbit lock · <b>L</b> claim target · click to target</div>
+      <div><b>K</b> gravity lock · <b>O</b> orbit lock · <b>L</b> claim target · <b>H</b> crew · click to target</div>
       <div><b>M</b> map · <b>wheel</b> zoom</div>
       <div><b>R</b> rotation assist</div>
       <div><b>P</b> spaceport (landed)</div>
@@ -377,7 +382,7 @@ class Events {
 const BIND = {
   up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   strafeL: ['KeyQ'], strafeR: ['KeyE'], laser: ['Space'], brake: ['KeyX'],
-  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], claim: ['KeyL'], target: ['Tab'], map: ['KeyM'],
+  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], claim: ['KeyL'], crew: ['KeyH'], target: ['Tab'], map: ['KeyM'],
   port: ['KeyP'], debug: ['Backquote'], build: ['KeyB'], galaxy: ['KeyG'], cruise: ['KeyC'],
   warpUp: ['Period'], warpDown: ['Comma'], tow: [],
 };
@@ -430,6 +435,17 @@ class Orbit {
     const x = this.a * (cE - e), y = this.b * sE, vx = -this.a * sE * Ed, vy = this.b * cE * Ed;
     const c = Math.cos(this.w), s = Math.sin(this.w);
     return { x: x * c - y * s, y: x * s + y * c, vx: vx * c - vy * s, vy: vx * s + vy * c };
+  }
+  /** The ellipse through position r / velocity v (relative to parent) at time t, or null if it escapes or hits the surface. */
+  static fromState(parent, rx, ry, vx, vy, mu, t) {
+    const r = Math.hypot(rx, ry), v2 = vx * vx + vy * vy, h = rx * vy - ry * vx, eps = v2 / 2 - mu / r;
+    if (!(mu > 0) || eps >= 0 || Math.abs(h) < 1e-12) return null;
+    const a = -mu / (2 * eps), rv = rx * vx + ry * vy, ex = ((v2 - mu / r) * rx - rv * vx) / mu, ey = ((v2 - mu / r) * ry - rv * vy) / mu, e = Math.hypot(ex, ey);
+    if (e > 0.97 || a * (1 - e) < (parent.radius || 0) * 1.002) return null;
+    const w = Math.atan2(ey, ex), c = Math.cos(-w), sn = Math.sin(-w), px = rx * c - ry * sn, py = rx * sn + ry * c;
+    const b = a * Math.sqrt(1 - e * e), E = Math.atan2(py / b, px / a + e);
+    const o = new Orbit(parent, a, e, w, E - e * Math.sin(E), t, mu, h > 0 ? 1 : -1);
+    return o;
   }
   pointAt(E) { const x = this.a * (Math.cos(E) - this.e), y = this.b * Math.sin(E), c = Math.cos(this.w), s = Math.sin(this.w); return { x: x * c - y * s, y: x * s + y * c }; }
 }
@@ -683,6 +699,9 @@ register(class Door extends Walkable(Module) {
   constructor(...a) { super(...a); this.caps.add('door'); this.open = 0; }
 });
 register(class Viewport extends Walkable(Module) { static stats = { key: 'window', name: 'Viewport', cost: 80, mass: 1, hp: 40, color: '#7f8a96', glass: true, desc: 'Walkable corridor with glass on the outside: sunlight shines in.' }; });
+register(class Bunk extends Walkable(Module) { static stats = { key: 'bunk', name: 'Crew Bunk', cost: 150, mass: 1.5, hp: 50, color: '#5a5066', berths: 2, desc: 'Walkable. Sleeps 2 crew. Crew without a bunk stand by.' }; });
+register(class Lab extends Walkable(Module) { static stats = { key: 'lab', name: 'Research Lab', cost: 400, mass: 2, hp: 50, color: '#3f5a66', workstation: 'research', desc: 'Walkable workstation. Scientists here earn research points.' }; });
+register(class Refinery extends Storage(Module) { static stats = { key: 'refinery', name: 'Refinery', cost: 500, mass: 4, hp: 70, color: '#5a3f3f', workstation: 'refine', fuelCap: 40, showTank: false, desc: 'Refiners turn ore into fuel here (1 t ore → 20 fuel).' }; });
 register(class JumpDrive extends Jump(Module) { static stats = { key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
 
 /* ===== 7. BODIES ===================================================== */
@@ -842,7 +861,7 @@ class Assembly extends Body {
     this.contactPlanet = null; this.laserOn = false; this.beams = []; this.lastImpact = 0;
     this.cruiseMode = false; this.inWell = true; this.gMag = 0; this.thrusting = false; this.chemFiring = false;
     this.friction = 0.7; this.name = 'Derelict';
-    this.claimed = false; this.sleep = null; this.lastT = 0;   // claimed: saved, never cleaned up · sleep: paused outside the physics bubble
+    this.claimed = false; this.sleep = null; this.lastT = 0; this.sid = ''; this.workT = null;   // claimed: saved, never cleaned up · sleep: paused outside the physics bubble
   }
   static key(x, y) { return x + ',' + y; }
   at(x, y) { return this.grid.get(Assembly.key(x, y)); }
@@ -1367,10 +1386,13 @@ class World {
     const d = V.dist(b.pos, player.pos);
     if (!b.sleep && d > CFG.BUBBLE * 1.05) {
       const par = this.dominant(b.pos);
-      b.sleep = { par, x: b.pos.x - par.pos.x, y: b.pos.y - par.pos.y, vx: b.vel.x - par.vel.x, vy: b.vel.y - par.vel.y }; b.angVel = 0; b.lastT = this.time;
+      const z = b.sleep = { par, x: b.pos.x - par.pos.x, y: b.pos.y - par.pos.y, vx: b.vel.x - par.vel.x, vy: b.vel.y - par.vel.y }; b.angVel = 0; b.lastT = this.time;
+      if (!b.gravLock && par.mass) z.orb = Orbit.fromState(par, z.x, z.y, z.vx, z.vy, CFG.G * par.mass, this.time);   // keeps moving along its orbit, for free
     } else if (b.sleep && d < CFG.BUBBLE) { b.sleep = null; b.lastT = this.time; return false; }
     if (!b.sleep) return false;
-    const z = b.sleep; b.pos.x = z.par.pos.x + z.x; b.pos.y = z.par.pos.y + z.y; b.vel.x = z.par.vel.x + z.vx; b.vel.y = z.par.vel.y + z.vy;
+    const z = b.sleep;
+    if (z.orb) { const q = z.orb.rel(this.time); z.x = q.x; z.y = q.y; z.vx = q.vx; z.vy = q.vy; }
+    b.pos.x = z.par.pos.x + z.x; b.pos.y = z.par.pos.y + z.y; b.vel.x = z.par.vel.x + z.vx; b.vel.y = z.par.vel.y + z.vy;
     return true;
   }
   step(dt, player) {
@@ -1455,6 +1477,86 @@ class World {
   }
 }
 
+/* ===== 10b. CREW =====================================================
+   Open-ended: a JOB is what gets done, a ROLE is who can do which jobs.
+   Adding a crew type (security, medic, pilot…) is one defRole line; a new
+   kind of work is one defJob. Work is rate-based, so a structure can be
+   caught up over any time gap in a few big steps (timestamps, not frames). */
+const ROLES = {}, JOBS = {};
+const defJob = j => (JOBS[j.key] = j), defRole = r => (ROLES[r.key] = r);
+const hasPart = (a, key) => a.list.some(m => m.stats.key === key);
+const perHour = (rate, dt, eff) => rate / 3600 * dt * eff;
+defJob({ key: 'idle', name: 'Stand by', verb: 'standing by', run: () => 'standing by' });
+defJob({ key: 'mine', name: 'Mine ore', verb: 'mining', run(a, c, dt, g, eff) {
+  if (!hasPart(a, 'laser')) return 'needs a Mining Laser aboard';
+  let d = Infinity; for (const b of g.world.system.bodies) if (!(b instanceof Star)) d = Math.min(d, V.dist(a.pos, b.pos) - b.radius);
+  if (d > 200) return 'nothing to mine within 200 km';
+  const room = a.spec.oreCap - a.oreTotal; if (room <= 0.001) return 'cargo hold full';
+  const t = Math.min(room, perHour(5, dt, eff)); a.addOre('iron', t * 0.7); a.addOre('ice', t * 0.25); a.addOre('plat', t * 0.05); return '';
+} });
+defJob({ key: 'refine', name: 'Refine fuel', verb: 'refining', run(a, c, dt, g, eff) {
+  if (!hasPart(a, 'refinery')) return 'needs a Refinery aboard';
+  const ore = a.oreTotal; if (ore < 0.001) return 'no ore to refine';
+  const room = a.spec.fuelCap - a.fuel; if (room < 0.01) return 'fuel tanks full';
+  const t = Math.min(ore, room / 20, perHour(3, dt, eff)), f = t / ore;
+  for (const m of a.storage) for (const k in m.ore) m.ore[k] -= m.ore[k] * f;
+  a.addFuel(t * 20); return '';
+} });
+defJob({ key: 'repair', name: 'Repair hull', verb: 'repairing', run(a, c, dt, g, eff) {
+  let heal = perHour(30, dt, eff); const hurt = a.list.filter(m => m.hp < m.stats.hp);
+  if (!hurt.length) return 'nothing to repair';
+  for (const m of hurt) { const h = Math.min(heal, m.stats.hp - m.hp); m.hp += h; heal -= h; if (heal <= 0) break; } return '';
+} });
+defJob({ key: 'research', name: 'Research', verb: 'researching', run(a, c, dt, g, eff) {
+  if (!hasPart(a, 'lab')) return 'needs a Research Lab aboard';
+  g.research += perHour(6, dt, eff); return '';
+} });
+defRole({ key: 'miner', name: 'Miner', jobs: ['mine', 'repair'], wage: 120 });
+defRole({ key: 'refiner', name: 'Refiner', jobs: ['refine', 'mine'], wage: 140 });
+defRole({ key: 'engineer', name: 'Engineer', jobs: ['repair'], wage: 150 });
+defRole({ key: 'scientist', name: 'Scientist', jobs: ['research'], wage: 200 });
+
+const CrewSim = {
+  first: ['Kira', 'Ravi', 'Voss', 'Nadia', 'Teo', 'Luz', 'Marek', 'Zen', 'Ishaan', 'Ora', 'Pax', 'Delia', 'Sy', 'Juno', 'Bex', 'Tor', 'Amara', 'Hugo', 'Yara', 'Odin', 'Mei', 'Cass', 'Ivo', 'Rhea'],
+  last: ['Okafor', 'Vance', 'Moreau', 'Hale', 'Ibarra', 'Sato', 'Kovac', 'Reyes', 'Lund', 'Achebe', 'Novak', 'Quill', 'Mbeki', 'Strand', 'Varga', 'Oduya', 'Ferro', 'Nakamura'],
+  /** A crew member from a seed (same seed, same person). */
+  make(seed, id) {
+    const R = Art.rng(seed), keys = Object.keys(ROLES), role = keys[R() * keys.length | 0], skill = clamp(1 + (Math.pow(R(), 1.6) * 5 | 0), 1, 5);
+    return { id, name: this.first[R() * this.first.length | 0] + ' ' + this.last[R() * this.last.length | 0], role, skill, wage: Math.round(ROLES[role].wage * (0.7 + 0.15 * skill)), job: ROLES[role].jobs[0] };
+  },
+  /** Today's candidates at a colony (a new list each game day). */
+  candidates(g, col) {
+    const day = Math.floor(g.world.time / 86400), out = [];
+    for (let i = 0; i < 3; i++) { const id = col.path + ':' + day + ':' + i; if (!g.roster.some(c => c.id === id)) out.push(this.make(hashString(g.seedText + id), id)); }
+    return out;
+  },
+  /** Structures in this system that crew can live on, by id. */
+  hosts(g) { const m = new Map([['ship', g.ship]]); for (const b of g.world.free) if (b.claimed && b.sid && b.alive) m.set(b.sid, b); return m; },
+  /** Catch every crewed structure in this system up to now. */
+  tick(g) {
+    const hosts = this.hosts(g), now = g.world.time;
+    for (const c of g.roster) if (!hosts.has(c.home)) { c.state = 'away'; c.why = 'aboard ' + (c.homeName || 'a structure') + (c.sys ? ' · ' + c.sys : ''); }
+    for (const [sid, a] of hosts) {
+      const crew = g.roster.filter(c => c.home === sid); if (a.workT == null) a.workT = now;
+      const gap = now - a.workT; if (!crew.length || gap < 1) { if (!crew.length) a.workT = now; continue; }
+      a.workT = now;
+      const n = Math.min(400, Math.ceil(gap / 600)), dt = gap / n, berths = a.list.reduce((t, m) => t + (m.stats.berths || 0), 0);
+      for (let i = 0; i < n; i++) crew.forEach((c, k) => {
+        const job = JOBS[c.job] || JOBS.idle, R = ROLES[c.role];
+        const why = !g.paid ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard' : !R || !R.jobs.includes(job.key) && job.key !== 'idle' ? 'not trained for that' : job.run(a, c, dt, g, 0.6 + 0.2 * c.skill);
+        c.state = why ? 'idle' : 'working'; c.why = why || job.verb; c.homeName = a.name; c.sys = g.world.system.key;
+      });
+    }
+  },
+  /** Daily wages, charged continuously. Out of money: everyone stands by (nobody quits). */
+  pay(g, dt) {
+    const day = g.roster.reduce((t, c) => t + c.wage, 0), cost = day * dt / 86400;
+    if (!day) { g.paid = true; return; }
+    if (g.credits >= cost) { g.credits -= cost; if (!g.paid) g.hud.toast('Payroll restored — crew back to work'); g.paid = true; }
+    else { if (g.paid) g.hud.toast('Out of credits — crew are standing by until paid'); g.paid = false; }
+  },
+};
+
 /* ===== 11. DATABASE (tree, deltas only) ==============================
    <G seed t v>
      <Q n="1">
@@ -1481,7 +1583,7 @@ class GalaxyDB {
     for (const f of sys.fields) for (const r of f.rocks) { if (!r.alive) n.deltas.set(r.path, { gone: 1 }); else if (r.oreLeft < r.maxOre) n.deltas.set(r.path, { ore: +r.oreLeft.toFixed(2) }); }
     for (const p of sys.gonePaths || []) n.deltas.set(p, { gone: 1 });
     for (const c of sys.colonies) n.colonies.set(c.path, c.progress);
-    for (const b of world.free) if (b instanceof Assembly && b !== exclude && b.alive && b.list.length) n.objects.push({ ...GalaxyDB.relState(b, world), mods: b.serialize(), c: b.claimed ? 1 : 0, n: b.claimed ? b.name : '', t: +(b.sleep ? b.lastT : world.time).toFixed(1) });
+    for (const b of world.free) if (b instanceof Assembly && b !== exclude && b.alive && b.list.length) n.objects.push({ ...GalaxyDB.relState(b, world), mods: b.serialize(), c: b.claimed ? 1 : 0, n: b.claimed ? b.name : '', id: b.sid || '', w: b.workT == null ? '' : +b.workT.toFixed(1), t: +(b.sleep ? b.lastT : world.time).toFixed(1) });
     this.time = world.time;
   }
   apply(world) {
@@ -1499,7 +1601,7 @@ class GalaxyDB {
       const par = sys.find(o.rel) || sys.star, a = Assembly.fromString(o.mods, false);
       if (!a.list.length) continue;
       a.angle = o.a; a.pos = { x: par.pos.x + o.x, y: par.pos.y + o.y }; a.vel = { x: par.vel.x + o.vx, y: par.vel.y + o.vy }; a.assist = false;
-      if (o.c) { a.claimed = true; a.name = o.n || 'Outpost'; } a.lastT = o.t || world.time;
+      if (o.c) { a.claimed = true; a.name = o.n || 'Outpost'; } a.lastT = o.t || world.time; a.sid = o.id || ''; a.workT = o.w === '' || o.w == null ? null : +o.w;
       world.add(a); if (o.park) a.park(par);
     }
   }
@@ -1509,11 +1611,11 @@ class GalaxyDB {
       const [qq, id] = key.split('/'), parts = [];
       for (const [p, d] of n.deltas) parts.push(`<D p="${esc(p)}"${Object.entries(d).map(([k, v]) => ` ${k}="${v}"`).join('')}/>`);
       for (const [p, xp] of n.colonies) parts.push(`<C p="${esc(p)}" xp="${+(+xp).toFixed(1)}"/>`);
-      for (const o of n.objects) parts.push(`<O rel="${esc(o.rel)}" x="${o.x}" y="${o.y}" vx="${o.vx}" vy="${o.vy}" a="${+o.a.toFixed(4)}" park="${o.park}"${o.c ? ` c="1" n="${esc(o.n)}"` : ''} t="${o.t || 0}">${esc(o.mods)}</O>`);
+      for (const o of n.objects) parts.push(`<O rel="${esc(o.rel)}" x="${o.x}" y="${o.y}" vx="${o.vx}" vy="${o.vy}" a="${+o.a.toFixed(4)}" park="${o.park}"${o.c ? ` c="1" n="${esc(o.n)}"` : ''}${o.id ? ` id="${esc(o.id)}"` : ''}${o.w !== '' && o.w != null ? ` w="${o.w}"` : ''} t="${o.t || 0}">${esc(o.mods)}</O>`);
       q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1">${parts.join('')}</S>`);
     }
     const P = this.player;
-    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design></Player>` : '';
+    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew></Player>` : '';
     return `<G seed="${this.seed}" t="${+this.time.toFixed(2)}" v="3">${[1, 2, 3, 4].map(n => q[n].length ? `<Q n="${n}">${q[n].join('')}</Q>` : '').join('')}${pl}</G>`;
   }
   static fromXML(str) {
@@ -1525,10 +1627,10 @@ class GalaxyDB {
       const n = db.node(`Q${Q.getAttribute('n')}/${S.getAttribute('id')}`);
       for (const D of kids(S, 'D')) { const d = {}; for (const at of D.attributes) if (at.name !== 'p') d[at.name] = +at.value; n.deltas.set(D.getAttribute('p'), d); }
       for (const C of kids(S, 'C')) n.colonies.set(C.getAttribute('p'), +C.getAttribute('xp'));
-      for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, mods: O.textContent });
+      for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
     }
     const P = kids(G, 'Player')[0];
-    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent };
+    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]' };
     return db;
   }
 }
@@ -1800,9 +1902,9 @@ const Art = {
   cache: new Map(), ps: 1,
   // cyberpunk neon scheme: matte charcoal / gunmetal hulls, light strips in a few hot colours
   NEON: { magenta: '#ff3fb4', cyan: '#3ff0ff', violet: '#a46bff', amber: '#ffb43f' },
-  BASE: { hull: '#2a2d35', armor: '#1f2128', cargo: '#2c2432', pod: '#2a2530', fuel: '#24262c', cockpit: '#33363f', door: '#2b2e36', window: '#2a2d35', gyro: '#25272e', laser: '#2a2c33', gear: '#26282e', jump: '#211a2e', engine: '#2b2d34', heavy: '#24262c', rcs: '#2c2f36', tankengine: '#2c252a', vector: '#272a31', cruise: '#202836' },
+  BASE: { hull: '#2a2d35', armor: '#1f2128', cargo: '#2c2432', pod: '#2a2530', fuel: '#24262c', cockpit: '#33363f', door: '#2b2e36', window: '#2a2d35', gyro: '#25272e', laser: '#2a2c33', gear: '#26282e', jump: '#211a2e', engine: '#2b2d34', heavy: '#24262c', rcs: '#2c2f36', tankengine: '#2c252a', bunk: '#2a2731', lab: '#232a30', refinery: '#2c2426', vector: '#272a31', cruise: '#202836' },
   base(m) { return this.BASE[m.stats.key] || '#2a2d35'; },
-  accent(m) { const k = m.stats.key; return ['cargo', 'pod', 'armor', 'door', 'tankengine'].includes(k) ? this.NEON.magenta : k === 'jump' ? this.NEON.violet : k === 'gear' ? this.NEON.amber : this.NEON.cyan; },
+  accent(m) { const k = m.stats.key; return ['cargo', 'pod', 'armor', 'door', 'tankengine', 'bunk', 'refinery'].includes(k) ? this.NEON.magenta : k === 'jump' ? this.NEON.violet : k === 'gear' ? this.NEON.amber : this.NEON.cyan; },
   /** A glowing light strip: soft bloom, hot core. */
   neon(c, x0, y0, x1, y1, col, w = 0.5) {
     c.save(); c.lineCap = 'round';
@@ -1885,7 +1987,12 @@ const Art = {
     const s = m.stats, k = s.key; this._acc = this.accent(m);
     if (interior && s.walkable) {
       this.floor(c, R, k === 'cargo' ? '#251f29' : k === 'cockpit' ? '#1d2027' : '#20232a');
-      if (k === 'cockpit') {
+      if (k === 'bunk') {
+        for (const y of [-6.6, 1.2]) { c.fillStyle = '#0b0c0e'; this.rr(c, -6.8, y, 13.6, 5.4, 0.8); c.fill(); c.fillStyle = '#3a3346'; this.rr(c, -6.4, y + 0.4, 12.8, 4.6, 0.6); c.fill(); c.fillStyle = '#8a7fa0'; this.rr(c, -6, y + 0.8, 3, 3.8, 0.8); c.fill(); this.neon(c, -6.4, y + 5.1, 6.4, y + 5.1, this.NEON.magenta, 0.3); }
+      } else if (k === 'lab') {
+        c.fillStyle = '#0b0c0e'; this.rr(c, -7.2, -7.4, 14.4, 4.4, 0.8); c.fill(); c.fillStyle = '#0e2a33'; for (let i = 0; i < 3; i++) this.rr(c, -6.4 + i * 4.4, -6.8, 3.8, 3, 0.4), c.fill();
+        this.neon(c, -6.4, -3.2, 6.4, -3.2, this.NEON.cyan, 0.35); c.fillStyle = '#1a1e24'; c.beginPath(); c.arc(0, 2.5, 3.2, 0, TAU); c.fill(); c.strokeStyle = this.NEON.cyan; c.lineWidth = 0.3; c.beginPath(); c.arc(0, 2.5, 2.4, 0, TAU); c.stroke();
+      } else if (k === 'cockpit') {
         c.fillStyle = '#0b0c0e'; this.rr(c, -7.3, -7.6, 14.6, 4.8, 0.8); c.fill();
         const g = c.createLinearGradient(0, -7.6, 0, -2.8); g.addColorStop(0, '#2b3038'); g.addColorStop(1, '#16191d'); c.fillStyle = g; this.rr(c, -7, -7.4, 14, 4.3, 0.6); c.fill();
         c.fillStyle = '#05080a'; for (let i = 0; i < 4; i++) c.fillRect(-6.3 + i * 3.25, -6.9, 2.6, 2);
@@ -1975,6 +2082,9 @@ const Art = {
         c.fillStyle = '#0a0710'; c.beginPath(); c.arc(0, 0, 6, 0, TAU); c.fill();
         c.strokeStyle = '#5a4a7a'; c.lineWidth = 0.8; c.beginPath(); c.arc(0, 0, 5.3, 0, TAU); c.stroke(); break;
       }
+      case 'refinery': { this.plate(c, this.base(m), R); this.tank(c, -2.6, -2.6, 3.4); this.tank(c, 2.8, 2.8, 2.6); this.neon(c, -6, 5.6, 0, 5.6, this.NEON.magenta, 0.4); break; }
+      case 'lab': { this.plate(c, this.base(m), R); c.fillStyle = '#060708'; c.beginPath(); c.arc(0, 0, 4.2, 0, TAU); c.fill(); c.strokeStyle = this.NEON.cyan; c.lineWidth = 0.5; c.beginPath(); c.arc(0, 0, 3.4, 0, TAU); c.stroke(); break; }
+      case 'bunk': { this.plate(c, this.base(m), R); c.fillStyle = '#060708'; for (const x of [-4, 1]) this.rr(c, x, -1.2, 3, 2.4, 0.6), c.fill(); break; }
       default: this.plate(c, this.base(m), R);
     }
   },
@@ -2699,6 +2809,23 @@ class HUD {
     $('#g-jump').disabled = check !== true;
   }
   showDock(on) { $('#dock').hidden = !on; if (on) this.renderDock(); }
+  showCrew(on) { $('#crewm').hidden = !on; if (on) this.renderCrew(); }
+  /** Crew roster: status, job and where they live. (Comms orders come later; this is the direct control.) */
+  renderCrew() {
+    const g = this.game, R = g.roster, day = R.reduce((t, c) => t + c.wage, 0), card = $('#crewcard');
+    card.innerHTML = `<h1>CREW · ${R.length}</h1>
+      <p>Payroll $${day}/day · ${g.paid ? 'paid' : '<b style="color:#ff6a5a">UNPAID — crew standing by</b>'} · research ${g.research.toFixed(1)} pts</p>
+      ${R.map(c => { const Ro = ROLES[c.role] || { name: c.role, jobs: [] }, homes = g.crewHomes(c);
+        return `<div class="crow"><span>${esc(c.name)} <small>${Ro.name} · ${'★'.repeat(c.skill)} · $${c.wage}/day</small></span>
+        <select data-job="${esc(c.id)}">${[...Ro.jobs, 'idle'].map(j => `<option value="${j}" ${c.job === j ? 'selected' : ''}>${JOBS[j].name}</option>`).join('')}</select>
+        <select data-home="${esc(c.id)}" ${homes.length < 2 ? 'disabled' : ''}>${homes.map(([sid, n]) => `<option value="${esc(sid)}" ${c.home === sid ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <span class="st ${c.state || ''}" data-st="${esc(c.id)}">${esc(c.why || '…')}</span></div>`; }).join('') || '<p>No crew yet. Hire at a colony spaceport (P).</p>'}
+      <p><small>To move someone, bring your ship alongside both places (within ${CFG.BUILD_RANGE} km, matched speed).</small></p>
+      <div class="btns"><button id="c-close" class="hot">CLOSE</button></div>`;
+    card.querySelectorAll('[data-job]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.job); c.job = el.value; g.save(); });
+    card.querySelectorAll('[data-home]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.home); c.home = el.value; g.save(); this.renderCrew(); });
+    $('#c-close').onclick = () => this.showCrew(false);
+  }
   renderDock() {
     const g = this.game, o = g.dockColony(), s = g.ship, ore = s.oreTotals(), L = CFG.COLONY_LEVELS;
     if (!o) return;
@@ -2714,13 +2841,16 @@ class HUD {
       <h2>MARKET</h2><div class="grid">${rows}</div>
       <div class="btns"><button data-sell="all" class="hot" ${s.oreTotal >= 1 ? '' : 'disabled'}>SELL ALL</button></div>
       <h2>SERVICES · $${g.credits | 0}</h2>
-      <div class="btns"><button id="d-fuel" ${fuelNeed < 1 ? 'disabled' : ''}>REFUEL $${fuelCost}</button><button id="d-rep" ${repCost < 1 ? 'disabled' : ''}>REPAIR $${repCost}</button><button id="d-go" class="hot">LAUNCH</button></div>`;
+      <div class="btns"><button id="d-fuel" ${fuelNeed < 1 ? 'disabled' : ''}>REFUEL $${fuelCost}</button><button id="d-rep" ${repCost < 1 ? 'disabled' : ''}>REPAIR $${repCost}</button><button id="d-go" class="hot">LAUNCH</button></div>
+      <h2>CREW FOR HIRE</h2><div class="grid">${CrewSim.candidates(g, o).map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · ${'★'.repeat(c.skill)}${'☆'.repeat(5 - c.skill)} · $${c.wage}/day</small></span><span><small>fee</small> $${c.wage * 5}</span><button data-hire="${esc(c.id)}" ${g.credits < c.wage * 5 ? 'disabled' : ''}>HIRE</button>`).join('') || '<span><small>No one looking for work today.</small></span>'}</div>`;
     $('#dockcard').querySelectorAll('[data-sell]').forEach(b => b.onclick = () => g.sell(b.dataset.sell));
+    $('#dockcard').querySelectorAll('[data-hire]').forEach(b => b.onclick = () => g.hire(b.dataset.hire));
     $('#d-fuel').onclick = () => g.refuel(); $('#d-rep').onclick = () => g.repair(); $('#d-go').onclick = () => g.sm.go('pilot');
   }
   toast(msg) { this.el.toast.textContent = msg; this.toastT = 3; }
   update(dt) {
     this.toastT -= dt; if (this.toastT <= 0) this.el.toast.textContent = '';
+    if (!$('#crewm').hidden && (this.ct = (this.ct || 0) - dt) <= 0) { this.ct = 0.5; for (const c of this.game.roster) { const el = $('#crewcard').querySelector(`[data-st="${CSS.escape(c.id)}"]`); if (el) { el.textContent = c.why || '…'; el.className = 'st ' + (c.state || ''); } } }
     if ((this.t -= dt) > 0) return; this.t = 0.1;
     const g = this.game, s = g.ship, e = this.el, w = g.world, ref = w.dominant(s.pos), near = w.nearestSurface(s.pos, s);
     e.cr.textContent = '$' + Math.floor(g.credits).toLocaleString('en-US');
@@ -2781,8 +2911,9 @@ class Game {
     this.world.time = this.db.time || 0;
     const P = this.db.player, rec = P && this.galaxy.byKey.get(P.sys) || this.galaxy.home;
     this.world.loadSystem(rec); this.db.apply(this.world);
-    this.credits = P ? P.credits : CFG.START_CREDITS;
-    this.ship = P ? Assembly.fromString(P.mods) : new Assembly(); this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship';
+    this.credits = P ? P.credits : CFG.START_CREDITS; this.research = P && P.research || 0; this.paid = true;
+    try { this.roster = P && P.crew ? JSON.parse(P.crew) : []; } catch (_) { this.roster = []; }
+    this.ship = P ? Assembly.fromString(P.mods) : new Assembly(); this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
     this.design = P ? P.design : this.ship.serialize();
     this.world.add(this.ship);
     this.target = null; this.autopilot.set('off'); this.warpIndex = 0; this.world.warp = 1; this.mapLevel = 0;
@@ -2880,8 +3011,25 @@ class Game {
     if (t.claimed) { const n = prompt('Rename ' + t.name, t.name); if (n && n.trim()) { t.name = n.trim().slice(0, 32); this.save(); } return; }
     if (ok === 'far') return this.hud.toast(`Too far to claim — get within ${CFG.CLAIM_RANGE} km`);
     const n = this.world.free.filter(b => b.claimed).length + 1;
-    t.claimed = true; t.name = t.hasHelm ? 'Vessel ' + n : 'Outpost ' + n; t.lastT = this.world.time;
+    t.claimed = true; t.name = t.hasHelm ? 'Vessel ' + n : 'Outpost ' + n; t.lastT = this.world.time; t.sid = t.sid || 'S' + Date.now().toString(36) + (Math.random() * 1e6 | 0).toString(36); t.workT = this.world.time;
     this.hud.toast(`Claimed: ${t.name} — saved and yours to build on`); this.save();
+  }
+  /** Hire a candidate at the spaceport: a signing fee of five days' wages; they move aboard your ship. */
+  hire(id) {
+    const col = this.dockColony(); if (!col) return;
+    const c = CrewSim.candidates(this, col).find(k => k.id === id); if (!c) return;
+    const fee = c.wage * 5; if (this.credits < fee) return this.hud.toast('Not enough credits to hire');
+    this.credits -= fee; Object.assign(c, { home: 'ship', homeName: this.ship.name, sys: this.world.system.key }); this.roster.push(c);
+    const berths = this.ship.list.reduce((t, m) => t + (m.stats.berths || 0), 0), aboard = this.roster.filter(k => k.home === 'ship').length;
+    this.hud.toast(`${c.name} (${ROLES[c.role].name}) joins your crew` + (aboard > berths ? ' — build a Crew Bunk or they will stand by' : ''));
+    this.hud.renderDock(); this.save();
+  }
+  /** Where a crew member could move to: you ferry them, so both ends must be alongside your ship. */
+  crewHomes(c) {
+    const hosts = CrewSim.hosts(this), near = a => a === this.ship || (V.dist(a.pos, this.ship.pos) < CFG.BUILD_RANGE && Math.hypot(a.vel.x - this.ship.vel.x, a.vel.y - this.ship.vel.y) < CFG.BUILD_RELV);
+    const cur = hosts.get(c.home);
+    if (!cur || !near(cur)) return [[c.home, c.homeName || c.home]];
+    return [...hosts].filter(([, a]) => near(a)).map(([sid, a]) => [sid, a.name]);
   }
   /** Tap / click in flight: target whatever is under the pointer (ships and wrecks first, then planets). */
   pickAt(bx, by) {
@@ -3015,6 +3163,7 @@ class Game {
       if (inp.hit('lockOrbit')) this.toggleLock('orbit');
       if (inp.hit('gravLock')) this.toggleGrav();
       if (inp.hit('claim')) this.claim();
+      if (inp.hit('crew')) this.hud.showCrew($('#crewm').hidden);
       if (inp.hit('assist')) { this.ship.assist = !this.ship.assist; this.hud.toast('Rotation assist ' + (this.ship.assist ? 'on' : 'off')); }
       if (inp.hit('cruise')) this.toggleCruise();
       if (inp.hit('warpUp')) this.setWarp(this.warpIndex + 1);
@@ -3028,6 +3177,7 @@ class Game {
     if (this.sm.cur.paused) return;
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
+    CrewSim.pay(this, dt); CrewSim.tick(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
     if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
@@ -3065,7 +3215,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design };
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skill: c.skill, wage: c.wage, job: c.job, home: c.home, homeName: c.homeName, sys: c.sys }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
@@ -3075,7 +3225,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
