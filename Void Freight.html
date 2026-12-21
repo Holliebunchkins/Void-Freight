@@ -132,6 +132,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
 <canvas id="stars" class="layer"></canvas>
 <svg id="vec" class="layer" xmlns="http://www.w3.org/2000/svg"><defs id="vecdefs"></defs><g id="vecw"></g></svg>
 <canvas id="view" class="layer"></canvas>
+<canvas id="hi" class="layer" style="pointer-events:none"></canvas>
 <div id="flash"></div>
 
 <div id="tl" class="hudbox">
@@ -535,10 +536,14 @@ const Thrust = B => class extends B {
   drawFX(ctx, v) {
     super.drawFX(ctx, v);
     if (this.throttle < 0.03) return;
-    const k = this.stats.nozzle, w = Math.min(7, 4.5 * k), L = (5 + 16 * this.throttle) * k * (0.8 + Math.random() * 0.45) * (this.stats.cruise ? 1.8 : 1);
-    const flame = (col, ww, ll) => { ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-ww, 8); ctx.lineTo(ww, 8); ctx.lineTo(0, 8 + ll); ctx.fill(); };
-    if (this.stats.cruise) { flame('#3d7bff', w * 0.7, L); flame('#9fe0ff', w * 0.4, L * 0.75); flame('#ffffff', w * 0.18, L * 0.45); }
-    else { flame('#ff5a1f', w, L); flame('#ffc02a', w * 0.65, L * 0.7); flame('#fff6c8', w * 0.3, L * 0.4); }
+    const k = this.stats.nozzle, cr = this.stats.cruise, w = Math.min(7, 4.5 * k), L = (5 + 16 * this.throttle) * k * (0.85 + Math.random() * 0.35) * (cr ? 1.8 : 1);
+    const g = ctx.createLinearGradient(0, 8, 0, 8 + L);
+    if (cr) { g.addColorStop(0, 'rgba(235,250,255,.95)'); g.addColorStop(0.25, 'rgba(120,190,255,.8)'); g.addColorStop(1, 'rgba(40,80,255,0)'); }
+    else { g.addColorStop(0, 'rgba(255,250,220,.95)'); g.addColorStop(0.2, 'rgba(255,190,70,.85)'); g.addColorStop(0.6, 'rgba(255,90,30,.45)'); g.addColorStop(1, 'rgba(120,30,10,0)'); }
+    const op = ctx.globalCompositeOperation; ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-w, 8); ctx.quadraticCurveTo(-w * 0.9, 8 + L * 0.45, 0, 8 + L); ctx.quadraticCurveTo(w * 0.9, 8 + L * 0.45, w, 8); ctx.fill();
+    ctx.fillStyle = cr ? 'rgba(220,245,255,.7)' : 'rgba(255,245,210,.75)'; ctx.beginPath(); ctx.moveTo(-w * 0.35, 8); ctx.quadraticCurveTo(0, 8 + L * 0.5, w * 0.35, 8); ctx.fill();
+    ctx.globalCompositeOperation = op;
   }
 };
 const Torque = B => class extends B {
@@ -651,7 +656,7 @@ register(class ArmoredHull extends Hull {
   static stats = { key: 'armor', name: 'Armored Hull', cost: 90, mass: 2.5, hp: 170, color: '#5d6875', desc: 'Inherits Corridor. Triple hit points, heavier.' };
   drawBody(ctx, v) { super.drawBody(ctx, v); if (!v.interior) { ctx.fillStyle = '#3d4652'; ctx.fillRect(-7, -1, 14, 2); ctx.fillRect(-1, -7, 2, 14); } }
 });
-const Cockpit = register(class Cockpit extends Station(Torque(Storage(Walkable(Module)))) { static stats = { key: 'cockpit', name: 'Cockpit', cost: 0, mass: 3, hp: 90, color: '#e3e7ec', torque: 25000, fuelCap: 20, showTank: false, gyroVisible: false, unique: true, desc: 'Helm + small gyro + reserve tank.' }; });
+const Cockpit = register(class Cockpit extends Station(Torque(Storage(Walkable(Module)))) { static stats = { key: 'cockpit', name: 'Cockpit', cost: 0, mass: 3, hp: 90, color: '#e3e7ec', glass: true, torque: 25000, fuelCap: 20, showTank: false, gyroVisible: false, unique: true, desc: 'Helm + small gyro + reserve tank.' }; });
 const CargoBay = register(class CargoBay extends Storage(Walkable(Module)) { static stats = { key: 'cargo', name: 'Cargo Bay', cost: 120, mass: 2, hp: 70, color: '#e2a12b', oreCap: 40, desc: 'Walkable hold, 40 ore.' }; });
 const FuelTank = register(class FuelTank extends Storage(Module) { static stats = { key: 'fuel', name: 'Fuel Tank', cost: 100, mass: 2, hp: 45, color: '#6b7078', fuelCap: 180, desc: '180 fuel.' }; });
 register(class FreightPod extends Storage(Module) { static stats = { key: 'pod', name: 'Freight Pod', cost: 160, mass: 2.5, hp: 60, color: '#b8792a', oreCap: 30, fuelCap: 50, desc: 'Blend: 30 ore + 50 fuel, not walkable.' }; });
@@ -669,6 +674,11 @@ register(class CruiseDrive extends Thrust(Module) {
 const Gyroscope = register(class Gyroscope extends Torque(Module) { static stats = { key: 'gyro', name: 'Gyroscope', cost: 180, mass: 1.5, hp: 50, color: '#59616c', torque: 40000, desc: 'Fuel-free rotation torque.' }; });
 const MiningLaser = register(class MiningLaser extends Miner(Module) { static stats = { key: 'laser', name: 'Mining Laser', cost: 260, mass: 1, hp: 40, color: '#6f7782', desc: 'Mines anything: rock, moons, planets, wrecks.' }; });
 const LandingGear = register(class LandingGear extends Gear(Module) { static stats = { key: 'gear', name: 'Landing Gear', cost: 60, mass: 0.5, hp: 80, color: '#4a4f57', desc: '+4 m/s safe touchdown each.' }; });
+register(class Door extends Walkable(Module) {
+  static stats = { key: 'door', name: 'Door', cost: 60, mass: 1, hp: 70, color: '#737b85', rotatable: true, desc: 'Walkable. Slides open when someone is within one module. On the hull it is a hatch: open, it lets sunlight in.' };
+  constructor(...a) { super(...a); this.caps.add('door'); this.open = 0; }
+});
+register(class Viewport extends Walkable(Module) { static stats = { key: 'window', name: 'Viewport', cost: 80, mass: 1, hp: 40, color: '#7f8a96', glass: true, desc: 'Walkable corridor with glass on the outside: sunlight shines in.' }; });
 register(class JumpDrive extends Jump(Module) { static stats = { key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
 
 /* ===== 7. BODIES ===================================================== */
@@ -1070,7 +1080,7 @@ class Assembly extends Body {
   static starter() {
     const s = new Assembly(), put = (C, x, y, r = 0) => s.add(new C(x, y, r));
     put(MiningLaser, 0, -3); put(Cockpit, 0, -2);
-    put(RCSThruster, -1, -1, 1); put(Hull, 0, -1); put(RCSThruster, 1, -1, 3);
+    put(RCSThruster, -1, -1, 1); put(MODS.door, 0, -1); put(RCSThruster, 1, -1, 3);
     put(CargoBay, -1, 0); put(Hull, 0, 0); put(CargoBay, 1, 0);
     put(FuelTank, -1, 1); put(Gyroscope, 0, 1); put(FuelTank, 1, 1);
     put(MainEngine, -1, 2); put(TankEngine, 0, 2); put(MainEngine, 1, 2);
@@ -1715,17 +1725,368 @@ class VectorLayer {
   }
   clear() { for (const [, el] of this.els) el.root.remove(); this.els.clear(); this.defs.innerHTML = ''; }
 }
+/* ===== 14a. ART + LIGHT ==============================================
+   Painted, gritty ship art: worn plating, seams, rivets, grime, muted metal with small
+   bright accents. Each look is painted ONCE per zoom bucket into an offscreen canvas and
+   stamped; only moving bits (rotors, glows, doors, damage) are drawn live.
+   LIGHT
+     sun    : rays from the system's star. Planets, moons, rocks and other ships cast real
+              shadows (with a penumbra the size the star's disc gives). Hull faces turned to
+              the star are lit, the far side falls into shade.
+     inside : rooms are dark. Sunlight only gets in through windows and open doors on the
+              hull, and walls stop it.
+     lamps  : ceiling lights wake within one module of anyone walking, then fade out. */
+const Art = {
+  cache: new Map(),
+  rng(seed) { let s = seed >>> 0; return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; },
+  seedOf(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; },
+  // ---- path helpers (cell space: one module spans -8..8)
+  rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); },
+  line(c, x0, y0, x1, y1) { c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); },
+  rivet(c, x, y, r = 0.42) { c.fillStyle = 'rgba(0,0,0,.55)'; c.beginPath(); c.arc(x + 0.12, y + 0.12, r, 0, TAU); c.fill(); c.fillStyle = 'rgba(210,205,195,.55)'; c.beginPath(); c.arc(x - 0.08, y - 0.08, r * 0.6, 0, TAU); c.fill(); },
+  grime(c, R, k = 1) {
+    for (let i = 0; i < 70 * k; i++) {   // fine speckle
+      const x = -7.2 + R() * 14.4, y = -7.2 + R() * 14.4, r = 0.1 + R() * 0.4, rust = R() < 0.15;
+      c.fillStyle = rust ? `rgba(150,74,28,${0.06 + R() * 0.12})` : `rgba(8,7,6,${0.05 + R() * 0.12})`;
+      c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    }
+    for (let i = 0; i < 6 * k; i++) {   // long faint smears
+      const x = -6 + R() * 12, y = -6 + R() * 12, a = R() * TAU, l = 1.5 + R() * 3.5;
+      c.fillStyle = R() < 0.25 ? 'rgba(130,64,24,.07)' : 'rgba(6,5,4,.09)';
+      c.beginPath(); c.ellipse(x, y, l, 0.25 + R() * 0.35, a, 0, TAU); c.fill();
+    }
+    c.lineWidth = 0.22;
+    for (let i = 0; i < 7 * k; i++) { const x = -7 + R() * 14, y = -7 + R() * 14, a = R() * TAU, l = 0.6 + R() * 2.6; c.strokeStyle = `rgba(255,250,240,${0.05 + R() * 0.1})`; this.line(c, x, y, x + Math.cos(a) * l, y + Math.sin(a) * l); }
+  },
+  hazard(c, x, y, w, h) {
+    c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+    c.fillStyle = '#c7961c'; c.fillRect(x, y, w, h); c.fillStyle = '#16130c';
+    for (let i = -h; i < w + h; i += 2.4) { c.beginPath(); c.moveTo(x + i, y + h); c.lineTo(x + i + 1.2, y + h); c.lineTo(x + i + 1.2 + h, y); c.lineTo(x + i + h, y); c.fill(); }
+    c.fillStyle = 'rgba(30,20,10,.35)'; c.fillRect(x, y + h * 0.6, w, h * 0.4);
+    c.restore();
+  },
+  plate(c, col, R) {
+    const g = c.createLinearGradient(-8, -8, 8, 8); g.addColorStop(0, shade(col, 0.16)); g.addColorStop(0.55, col); g.addColorStop(1, shade(col, -0.38));
+    c.fillStyle = '#0a0b0d'; this.rr(c, -8, -8, 16, 16, 1.5); c.fill();
+    c.fillStyle = g; this.rr(c, -7.45, -7.45, 14.9, 14.9, 1.1); c.fill();
+    const sx = -2.5 + R() * 5, sy = -3.5 + R() * 7;
+    c.lineWidth = 0.32; c.strokeStyle = 'rgba(0,0,0,.55)'; this.line(c, -7.4, sy, 7.4, sy); this.line(c, sx, R() < 0.5 ? -7.4 : 7.4, sx, sy);
+    c.strokeStyle = 'rgba(255,255,255,.08)'; this.line(c, -7.4, sy + 0.36, 7.4, sy + 0.36);
+    c.lineWidth = 0.5; c.strokeStyle = 'rgba(255,250,235,.15)'; this.line(c, -6.9, -6.95, 6.9, -6.95); this.line(c, -6.95, -6.9, -6.95, 6.9);
+    c.strokeStyle = 'rgba(0,0,0,.38)'; this.line(c, -6.9, 6.95, 6.9, 6.95); this.line(c, 6.95, -6.9, 6.95, 6.9);
+    for (const [x, y] of [[-6.1, -6.1], [6.1, -6.1], [-6.1, 6.1], [6.1, 6.1]]) this.rivet(c, x, y);
+    this.grime(c, R);
+  },
+  floor(c, R, tone = '#272b32') {
+    c.fillStyle = '#0e1013'; c.fillRect(-8, -8, 16, 16);
+    const g = c.createLinearGradient(-8, -8, 8, 8); g.addColorStop(0, shade(tone, 0.1)); g.addColorStop(1, shade(tone, -0.3));
+    c.fillStyle = g; c.fillRect(-7.7, -7.7, 15.4, 15.4);
+    c.lineWidth = 0.36; c.strokeStyle = 'rgba(0,0,0,.6)'; for (let i = -6; i <= 6; i += 1.5) this.line(c, i, -7.3, i, 7.3);
+    c.strokeStyle = 'rgba(255,255,255,.045)'; for (let i = -6; i <= 6; i += 1.5) this.line(c, i + 0.38, -7.3, i + 0.38, 7.3);
+    c.lineWidth = 0.5; c.strokeStyle = 'rgba(0,0,0,.7)'; this.line(c, -7.7, 0, 7.7, 0);
+    const w = c.createRadialGradient(0, 0, 0.5, 0, 0, 7.5); w.addColorStop(0, 'rgba(215,200,170,.1)'); w.addColorStop(1, 'rgba(215,200,170,0)'); c.fillStyle = w; c.fillRect(-8, -8, 16, 16);
+    if (R() < 0.55) { const y = R() < 0.5 ? -6.7 : 6.7; c.strokeStyle = '#08090a'; c.lineWidth = 1; this.line(c, -7.7, y, 7.7, y); c.strokeStyle = R() < 0.5 ? '#6b2b20' : '#28466a'; c.lineWidth = 0.42; this.line(c, -7.7, y + 0.2, 7.7, y + 0.2); }
+    this.grime(c, R, 0.8);
+  },
+  tank(c, x, y, r) {
+    c.fillStyle = 'rgba(0,0,0,.6)'; c.beginPath(); c.arc(x + 0.5, y + 0.6, r + 0.4, 0, TAU); c.fill();
+    const g = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r); g.addColorStop(0, '#d9644a'); g.addColorStop(0.5, '#9a2e22'); g.addColorStop(1, '#3d100c');
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(20,14,10,.75)'; c.lineWidth = r * 0.16; this.line(c, x - r, y - r * 0.3, x + r, y - r * 0.3); this.line(c, x - r, y + r * 0.35, x + r, y + r * 0.35);
+    c.fillStyle = '#2a2d31'; c.beginPath(); c.arc(x, y, r * 0.28, 0, TAU); c.fill(); c.fillStyle = '#c9c2b4'; c.beginPath(); c.arc(x - r * 0.05, y - r * 0.05, r * 0.13, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(255,240,220,.25)'; c.beginPath(); c.ellipse(x - r * 0.4, y - r * 0.45, r * 0.32, r * 0.16, -0.6, 0, TAU); c.fill();
+  },
+  well(c, x, y, r) {
+    const g = c.createRadialGradient(x, y, r * 0.2, x, y, r); g.addColorStop(0, '#050608'); g.addColorStop(0.8, '#14171b'); g.addColorStop(1, '#3a3f46');
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+    c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 0.3; c.beginPath(); c.arc(x, y, r - 0.2, Math.PI * 1.05, Math.PI * 1.75); c.stroke();
+  },
+  /** Everything static about a module, painted in its unrotated pose. */
+  paint(c, m, interior, R) {
+    const s = m.stats, k = s.key;
+    if (interior && s.walkable) {
+      this.floor(c, R, k === 'cargo' ? '#2c2a24' : k === 'cockpit' ? '#23272e' : '#272b32');
+      if (k === 'cockpit') {
+        c.fillStyle = '#0b0c0e'; this.rr(c, -7.3, -7.6, 14.6, 4.8, 0.8); c.fill();
+        const g = c.createLinearGradient(0, -7.6, 0, -2.8); g.addColorStop(0, '#2b3038'); g.addColorStop(1, '#16191d'); c.fillStyle = g; this.rr(c, -7, -7.4, 14, 4.3, 0.6); c.fill();
+        c.fillStyle = '#05080a'; for (let i = 0; i < 4; i++) c.fillRect(-6.3 + i * 3.25, -6.9, 2.6, 2);
+        c.fillStyle = '#1a1110'; this.rr(c, -2.8, -0.6, 5.6, 5.6, 1.4); c.fill(); c.fillStyle = '#5a2a1c'; this.rr(c, -2.3, -0.1, 4.6, 3.4, 1); c.fill();
+        c.fillStyle = '#7a3a26'; this.rr(c, -2.3, 3.6, 4.6, 1.2, 0.5); c.fill();
+      } else if (k === 'cargo') {
+        c.strokeStyle = 'rgba(200,150,30,.55)'; c.lineWidth = 0.55;
+        for (const [x, y, dx, dy] of [[-7, -7, 1, 1], [7, -7, -1, 1], [-7, 7, 1, -1], [7, 7, -1, -1]]) { this.line(c, x, y, x + dx * 2.2, y); this.line(c, x, y, x, y + dy * 2.2); }
+        const n = m._crates || 0, spots = [[-6, -6], [0.6, -6], [-6, 0.6], [0.6, 0.6]];
+        for (let i = 0; i < n; i++) { const [x, y] = spots[i]; c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(x + 0.5, y + 0.6, 5.4, 5.4); const g = c.createLinearGradient(x, y, x + 5.4, y + 5.4); g.addColorStop(0, '#6b4a26'); g.addColorStop(1, '#3a2512'); c.fillStyle = g; c.fillRect(x, y, 5.4, 5.4); c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 0.3; c.strokeRect(x + 0.4, y + 0.4, 4.6, 4.6); this.line(c, x + 0.4, y + 0.4, x + 5, y + 5); c.fillStyle = CFG.ORE_COLORS[m._ore || 'iron']; c.globalAlpha = 0.8; c.fillRect(x + 1.6, y + 1.6, 2.2, 2.2); c.globalAlpha = 1; }
+      } else if (k === 'door') {
+        c.fillStyle = '#0b0c0e'; c.fillRect(-8, -1.6, 2.2, 3.2); c.fillRect(5.8, -1.6, 2.2, 3.2);
+        this.hazard(c, -7.6, 2, 15.2, 0.9); this.hazard(c, -7.6, -2.9, 15.2, 0.9);
+      } else if (k === 'window') {
+        const g = c.createLinearGradient(-8, 0, 8, 0); g.addColorStop(0, 'rgba(120,190,220,.08)'); g.addColorStop(0.5, 'rgba(120,190,220,0)'); g.addColorStop(1, 'rgba(120,190,220,.08)'); c.fillStyle = g; c.fillRect(-8, -8, 16, 16);
+      } else if (R() < 0.5) { c.fillStyle = '#121417'; this.rr(c, 4.5, -6.8, 2.4, 4, 0.5); c.fill(); c.fillStyle = 'rgba(120,255,120,.5)'; c.fillRect(5.2, -6, 0.9, 0.6); }
+      return;
+    }
+    if (m.has('thrust')) return this.engine(c, m, R);
+    switch (k) {
+      case 'cockpit': {
+        this.plate(c, '#b9bec4', R);
+        c.fillStyle = '#0a0b0d'; c.beginPath(); c.moveTo(-6, 1.5); c.lineTo(6, 1.5); c.lineTo(4.3, -7); c.lineTo(-4.3, -7); c.closePath(); c.fill();
+        const g = c.createLinearGradient(-4, -7, 4, 1); g.addColorStop(0, '#5aa8c8'); g.addColorStop(0.45, '#123444'); g.addColorStop(1, '#071820');
+        c.fillStyle = g; c.beginPath(); c.moveTo(-5.2, 0.8); c.lineTo(5.2, 0.8); c.lineTo(3.8, -6.3); c.lineTo(-3.8, -6.3); c.closePath(); c.fill();
+        c.fillStyle = 'rgba(230,250,255,.35)'; c.beginPath(); c.moveTo(-3.2, -5.8); c.lineTo(-1.6, -5.8); c.lineTo(-3.4, 0.2); c.lineTo(-4.4, 0.2); c.fill();
+        c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 0.35; this.line(c, 0, -6.3, 0, 0.8);
+        this.hazard(c, -6.5, 3.4, 13, 1.1); break;
+      }
+      case 'armor': {
+        this.plate(c, s.color, R);
+        c.fillStyle = 'rgba(0,0,0,.35)'; this.rr(c, -6, -1.4, 12, 2.8, 0.6); c.fill(); this.rr(c, -1.4, -6, 2.8, 12, 0.6); c.fill();
+        c.fillStyle = shade(s.color, -0.15); this.rr(c, -5.8, -1.1, 11.6, 2.2, 0.5); c.fill(); this.rr(c, -1.1, -5.8, 2.2, 11.6, 0.5); c.fill();
+        for (const [x, y] of [[-4.5, 0], [4.5, 0], [0, -4.5], [0, 4.5]]) this.rivet(c, x, y, 0.5); break;
+      }
+      case 'hull': {
+        this.plate(c, s.color, R);
+        if (R() < 0.6) { c.fillStyle = 'rgba(0,0,0,.45)'; this.rr(c, -3, -3, 6, 6, 1); c.fill(); c.strokeStyle = 'rgba(255,255,255,.1)'; c.lineWidth = 0.3; this.rr(c, -2.6, -2.6, 5.2, 5.2, 0.8); c.stroke(); c.fillStyle = '#0c0d0f'; for (let i = -2; i <= 2; i += 1) c.fillRect(-2, i - 0.2, 4, 0.4); }
+        break;
+      }
+      case 'window': {
+        this.plate(c, s.color, R);
+        c.fillStyle = '#060708'; this.rr(c, -6, -6, 12, 12, 1.4); c.fill();
+        const g = c.createLinearGradient(-6, -6, 6, 6); g.addColorStop(0, '#2d5d70'); g.addColorStop(0.5, '#0b1d26'); g.addColorStop(1, '#040a0e');
+        c.fillStyle = g; this.rr(c, -5.3, -5.3, 10.6, 10.6, 1); c.fill();
+        c.strokeStyle = '#1a1c20'; c.lineWidth = 0.6; this.line(c, 0, -5.3, 0, 5.3); this.line(c, -5.3, 0, 5.3, 0);
+        c.fillStyle = 'rgba(220,245,255,.22)'; c.beginPath(); c.moveTo(-4.6, -1.2); c.lineTo(-1.2, -4.6); c.lineTo(-0.2, -4.6); c.lineTo(-4.6, -0.2); c.fill(); break;
+      }
+      case 'door': {
+        this.plate(c, s.color, R);
+        c.fillStyle = '#0a0b0d'; this.rr(c, -5.6, -5.6, 11.2, 11.2, 1.2); c.fill();
+        this.hazard(c, -5.2, -5.2, 10.4, 1.2); this.hazard(c, -5.2, 4, 10.4, 1.2);
+        c.fillStyle = shade(s.color, -0.2); c.fillRect(-5.2, -4, 10.4, 8);
+        c.strokeStyle = 'rgba(0,0,0,.6)'; c.lineWidth = 0.4; this.line(c, 0, -4, 0, 4);
+        c.fillStyle = '#c94a32'; c.fillRect(-0.6, -0.6, 1.2, 1.2); break;
+      }
+      case 'cargo': {
+        this.plate(c, s.color, R);
+        c.fillStyle = 'rgba(0,0,0,.3)'; for (let i = -5; i <= 5; i += 2.5) c.fillRect(i - 0.5, -6.6, 1, 13.2);
+        c.fillStyle = 'rgba(255,240,210,.12)'; for (let i = -5; i <= 5; i += 2.5) c.fillRect(i + 0.5, -6.6, 0.3, 13.2);
+        c.fillStyle = 'rgba(20,14,8,.7)'; c.fillRect(-5.5, -1.2, 4, 2.4); c.fillStyle = 'rgba(240,230,210,.55)'; c.fillRect(-5, -0.6, 3, 0.5); c.fillRect(-5, 0.3, 2, 0.5); break;
+      }
+      case 'pod': {
+        this.plate(c, s.color, R);
+        c.fillStyle = 'rgba(0,0,0,.28)'; for (let i = -5; i <= 5; i += 2.5) c.fillRect(i - 0.5, -6.6, 1, 13.2);
+        this.tank(c, 2.6, 2.6, 2.8); break;
+      }
+      case 'fuel': { this.plate(c, '#4d5259', R); this.tank(c, 0, 0, 5.6); break; }
+      case 'gyro': { this.plate(c, s.color, R); this.well(c, 0, 0, 5.6); break; }
+      case 'laser': {
+        this.plate(c, s.color, R);
+        c.fillStyle = '#0b0c0e'; c.beginPath(); c.arc(0, 2, 4.8, 0, TAU); c.fill();
+        const g = c.createRadialGradient(-1.2, 0.8, 0.3, 0, 2, 4.4); g.addColorStop(0, '#6c727b'); g.addColorStop(1, '#22252a'); c.fillStyle = g; c.beginPath(); c.arc(0, 2, 4.4, 0, TAU); c.fill();
+        c.fillStyle = '#0b0c0e'; c.fillRect(-2.4, -9, 4.8, 10.5);
+        const b = c.createLinearGradient(-2, 0, 2, 0); b.addColorStop(0, '#3a3e44'); b.addColorStop(0.45, '#b9bec6'); b.addColorStop(1, '#2b2e33'); c.fillStyle = b; c.fillRect(-1.8, -8.6, 3.6, 9.8);
+        c.fillStyle = 'rgba(0,0,0,.5)'; for (let y = -6.5; y < 0; y += 1.6) c.fillRect(-1.8, y, 3.6, 0.4); break;
+      }
+      case 'gear': {
+        this.plate(c, s.color, R);
+        c.fillStyle = '#0b0c0e'; c.fillRect(-1.8, -5, 3.6, 12.6); c.fillStyle = '#6d737b'; c.fillRect(-1.2, -4.6, 2.4, 11.8);
+        c.strokeStyle = '#2a2d32'; c.lineWidth = 0.9; this.line(c, -4.5, -3, -1.2, 3); this.line(c, 4.5, -3, 1.2, 3);
+        this.hazard(c, -6.4, 5, 12.8, 2.8); break;
+      }
+      case 'jump': {
+        this.plate(c, '#2e2440', R);
+        c.strokeStyle = 'rgba(160,120,255,.35)'; c.lineWidth = 0.5; for (const a of [0, 1, 2, 3]) { const x = Math.cos(a * Math.PI / 2 + 0.785) * 6.5, y = Math.sin(a * Math.PI / 2 + 0.785) * 6.5; this.line(c, x, y, x * 0.6, y * 0.6); }
+        c.fillStyle = '#0a0710'; c.beginPath(); c.arc(0, 0, 6, 0, TAU); c.fill();
+        c.strokeStyle = '#5a4a7a'; c.lineWidth = 0.8; c.beginPath(); c.arc(0, 0, 5.3, 0, TAU); c.stroke(); break;
+      }
+      default: this.plate(c, s.color, R);
+    }
+  },
+  engine(c, m, R) {
+    const s = m.stats, k = s.nozzle, cruise = s.cruise;
+    this.plate(c, s.color, R);
+    c.fillStyle = 'rgba(0,0,0,.45)'; this.rr(c, -5, -6.4, 10, 4, 0.8); c.fill();
+    c.fillStyle = '#08090b'; for (let i = -4.2; i < 4; i += 1.6) c.fillRect(i, -5.9, 0.8, 3);
+    const top = 8 - 6 * k, w0 = 3 * k, w1 = Math.min(7.5, 5 * k), base = cruise ? '#5f7ea8' : '#8d939b';
+    c.fillStyle = '#060708'; c.beginPath(); c.moveTo(-w0 - 0.8, top - 0.4); c.lineTo(w0 + 0.8, top - 0.4); c.lineTo(w1 + 0.9, 8.8); c.lineTo(-w1 - 0.9, 8.8); c.fill();
+    const g = c.createLinearGradient(-w1, 0, w1, 0); g.addColorStop(0, shade(base, -0.6)); g.addColorStop(0.32, shade(base, 0.3)); g.addColorStop(0.6, base); g.addColorStop(1, shade(base, -0.65));
+    c.fillStyle = g; c.beginPath(); c.moveTo(-w0, top); c.lineTo(w0, top); c.lineTo(w1, 8.4); c.lineTo(-w1, 8.4); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,.45)'; c.lineWidth = 0.32; for (let t = 0.33; t < 1; t += 0.33) { const y = top + (8.4 - top) * t, w = w0 + (w1 - w0) * t; this.line(c, -w, y, w, y); }
+    c.fillStyle = 'rgba(80,40,20,.35)'; c.beginPath(); c.moveTo(-w1 * 0.8, 7.2); c.lineTo(w1 * 0.8, 7.2); c.lineTo(w1, 8.4); c.lineTo(-w1, 8.4); c.fill();   // heat stain
+    c.fillStyle = '#030304'; c.beginPath(); c.ellipse(0, 8.3, w1 * 0.84, 0.75, 0, 0, TAU); c.fill();
+    if (s.key === 'heavy') this.hazard(c, -7, -7.3, 14, 1.5);
+    if (cruise) { c.strokeStyle = 'rgba(127,208,255,.4)'; c.lineWidth = 0.4; for (let i = 0; i < 3; i++) this.line(c, -w0 - 0.8, top + 0.9 + i * 1.1, w0 + 0.8, top + 0.9 + i * 1.1); }
+    if (m.has('storage') && s.fuelCap) this.tank(c, 0, -2.2, 3);
+    if (m.has('torque') && s.gyroVisible) this.well(c, 0, -2.2, 3.4);
+  },
+  /** Cached sprite for this module at roughly `px` screen pixels per cell. */
+  sprite(m, interior, px) {
+    const s = m.stats, inside = interior && s.walkable, b = clamp(2 ** Math.ceil(Math.log2(Math.max(8, px))), 8, 512), vi = hash2(m.gx, m.gy, 77) * 3 | 0;
+    let variant = '';
+    if (inside && s.oreCap) { const n = Math.ceil(m.oreTotal / s.oreCap * 4 - 0.001), main = ['plat', 'ice', 'iron'].reduce((a, q) => m.ore[q] > (m.ore[a] || 0) ? q : a, 'iron'); m._crates = n; m._ore = main; variant = n + main; }
+    const key = s.key + (inside ? 'i' : 'e') + vi + variant + '@' + b;
+    let cv = this.cache.get(key);
+    if (!cv) {
+      if (this.cache.size > 400) this.cache.clear();
+      cv = document.createElement('canvas'); const S = Math.ceil(b * 1.25); cv.width = cv.height = S;
+      const c = cv.getContext('2d'); c.scale(S / 20, S / 20); c.translate(10, 10);
+      this.paint(c, m, interior, this.rng(this.seedOf(s.key + (inside ? 'i' : 'e') + vi)));
+      this.cache.set(key, cv);
+    }
+    return cv;
+  },
+  /** Moving / changing bits, drawn every frame in the module's rotated pose. */
+  live(c, m, v) {
+    const s = m.stats, inside = v.interior && s.walkable;
+    if (m.has('thrust') && !inside && m.throttle > 0.05) {
+      const k = s.nozzle, w1 = Math.min(7.5, 5 * k), g = c.createRadialGradient(0, 8.3, 0.2, 0, 8.3, w1 * 1.1);
+      g.addColorStop(0, s.cruise ? 'rgba(200,240,255,.95)' : 'rgba(255,240,190,.95)'); g.addColorStop(0.5, s.cruise ? 'rgba(80,160,255,.5)' : 'rgba(255,120,40,.5)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = clamp(m.throttle * 1.4, 0, 1); c.fillStyle = g; c.beginPath(); c.ellipse(0, 8.3, w1 * 0.85, 1.4, 0, 0, TAU); c.fill(); c.globalAlpha = 1;
+    }
+    if (m.has('torque') && s.gyroVisible && !inside) {
+      m.spin = (m.spin || 0) + 0.05 + Math.abs(m.throttle) * 0.5;
+      const big = s.key === 'gyro', r = big ? 4.6 : 2.8, cy = big ? 0 : -2.2;
+      c.save(); c.translate(0, cy); c.rotate(m.spin);
+      const g = c.createLinearGradient(-r, 0, r, 0); g.addColorStop(0, '#2a2f36'); g.addColorStop(0.5, '#a9b4c0'); g.addColorStop(1, '#2a2f36');
+      c.fillStyle = g; for (let i = 0; i < 3; i++) { c.rotate(TAU / 3); c.fillRect(-r, -0.55, r * 2, 1.1); }
+      c.fillStyle = Math.abs(m.throttle) > 0.05 ? '#7fd0ff' : '#3a6a8a'; c.beginPath(); c.arc(0, 0, r * 0.3, 0, TAU); c.fill();
+      c.restore();
+    }
+    if (s.key === 'jump' && !inside) {
+      m.glow = (m.glow || 0) + 0.05; const a = 0.55 + 0.35 * Math.sin(m.glow), g = c.createRadialGradient(0, 0, 0.3, 0, 0, 4.8);
+      g.addColorStop(0, `rgba(245,235,255,${a})`); g.addColorStop(0.4, `rgba(180,130,255,${a * 0.8})`); g.addColorStop(1, 'rgba(60,20,120,0)'); c.fillStyle = g; c.beginPath(); c.arc(0, 0, 4.8, 0, TAU); c.fill();
+    }
+    if (s.key === 'laser') { c.fillStyle = m.firing ? '#ff7a5a' : '#5a1810'; c.beginPath(); c.arc(0, -8.4, 1, 0, TAU); c.fill(); if (m.firing) { c.globalAlpha = 0.6; c.fillStyle = '#ffb09a'; c.beginPath(); c.arc(0, -8.4, 2.2, 0, TAU); c.fill(); c.globalAlpha = 1; } }
+    if (s.key === 'cockpit' && inside) { for (let i = 0; i < 4; i++) { const on = ((v.t * 1.3 + i * 0.77) % 2) < 1.4, col = ['#5fd0a0', '#ffb24a', '#7fb8ff', '#ff6a5a'][i]; c.fillStyle = on ? col : '#1a2228'; c.globalAlpha = on ? 0.85 : 1; c.fillRect(-6.1 + i * 3.25, -6.7, 2.2, 1.6); c.globalAlpha = 1; } }
+    if (s.key === 'cockpit' && !inside) { c.fillStyle = (v.t % 2) < 0.15 ? '#ff5a4a' : '#3a120e'; c.beginPath(); c.arc(5.4, -5.6, 0.55, 0, TAU); c.fill(); }
+    if (s.key === 'door') {
+      const o = m.open || 0;
+      if (inside) {   // two panels sliding into the side walls
+        const w = 6.6 * (1 - o);
+        for (const sg of [-1, 1]) { const x0 = sg < 0 ? -7.2 : 7.2 - w; const g = c.createLinearGradient(0, -1.4, 0, 1.4); g.addColorStop(0, '#5d646c'); g.addColorStop(1, '#2c3035'); c.fillStyle = '#08090a'; c.fillRect(x0 - 0.2, -1.6, w + 0.4, 3.2); c.fillStyle = g; c.fillRect(x0, -1.4, w, 2.8); c.fillStyle = 'rgba(255,190,60,.6)'; if (w > 1) c.fillRect(sg < 0 ? x0 + w - 0.8 : x0 + 0.3, -1, 0.5, 2); }
+        c.fillStyle = o > 0.5 ? '#5fd080' : '#d0503a'; c.fillRect(-7.6, -2.6, 0.9, 0.9);
+      } else if (o > 0.02) { c.globalAlpha = o; c.fillStyle = '#050505'; c.fillRect(-5.2, -4, 10.4, 8); const lv = m.lamp || 0; if (lv > 0.01) { c.fillStyle = `rgba(255,200,130,${0.55 * lv})`; c.fillRect(-5.2, -4, 10.4, 8); } c.globalAlpha = 1; }
+    }
+    if (s.key === 'window' && !inside && (m.lamp || 0) > 0.01) { const g = c.createRadialGradient(0, 0, 0.5, 0, 0, 7); g.addColorStop(0, `rgba(255,205,140,${0.6 * m.lamp})`); g.addColorStop(1, 'rgba(255,170,90,0)'); c.fillStyle = g; c.fillRect(-5.3, -5.3, 10.6, 10.6); }
+  },
+  /** Scorch and cracks, deterministic per cell; drawn unrotated. */
+  damage(c, m) {
+    const d = 1 - m.hp / m.stats.hp; if (d < 0.15) return;
+    const R = this.rng(this.seedOf(m.gx + ':' + m.gy));
+    for (let i = 0; i < 2 + d * 4; i++) {
+      const x = -5 + R() * 10, y = -5 + R() * 10, r = 1.2 + R() * 3 * d, g = c.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(6,5,4,${0.55 + d * 0.35})`); g.addColorStop(0.6, `rgba(30,18,10,${0.3 * d})`); g.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+      if (d > 0.6 && R() < 0.5) { c.fillStyle = `rgba(255,${110 + R() * 80 | 0},40,${0.4 + 0.4 * Math.random()})`; c.beginPath(); c.arc(x, y, 0.4 + R() * 0.5, 0, TAU); c.fill(); }
+    }
+    c.strokeStyle = 'rgba(0,0,0,.7)'; c.lineWidth = 0.3;
+    for (let i = 0; i < d * 4; i++) { let x = -6 + R() * 12, y = -6 + R() * 12; c.beginPath(); c.moveTo(x, y); for (let j = 0; j < 3; j++) { x += (R() - 0.5) * 4; y += (R() - 0.5) * 4; c.lineTo(x, y); } c.stroke(); }
+  },
+};
+
+const Light = {
+  /** The star direction and everything that could shade `a` from it. */
+  sun(world, a) {
+    const st = world.system.star, dx = st.pos.x - a.pos.x, dy = st.pos.y - a.pos.y, dist = Math.hypot(dx, dy) || 1, d = { x: dx / dist, y: dy / dist }, sr = st.radius / dist, list = [];
+    const consider = (p, r) => {
+      const qx = p.x - a.pos.x, qy = p.y - a.pos.y, t = qx * d.x + qy * d.y;
+      if (t < -r || t > dist) return;
+      const perp = Math.abs(qx * d.y - qy * d.x), pen = Math.max(CELL * 0.5, 2 * Math.max(t, 0) * sr);
+      if (perp < r + a.boundR + pen) list.push({ x: p.x, y: p.y, r });
+    };
+    for (const b of world.system.bodies) if (!(b instanceof Star)) consider(b.pos, b.radius);
+    for (const r of world.activeRocks) if (r.alive) consider(r.pos, r.radius);
+    for (const f of world.free) if (f !== a && f.alive && f instanceof Assembly) consider(f.pos, f.boundR * 0.8);
+    return { d, dist, sr, list, color: st.color || '#fff4dc' };
+  },
+  /** 1 = full sun at world point p, 0 = in shadow; soft through the penumbra. */
+  at(o, p) {
+    let L = 1;
+    for (const q of o.list) {
+      const qx = q.x - p.x, qy = q.y - p.y, t = qx * o.d.x + qy * o.d.y;
+      if (t <= 0 || t > o.dist) continue;
+      const perp = Math.abs(qx * o.d.y - qy * o.d.x), pen = Math.max(CELL * 0.5, 2 * t * o.sr);
+      L = Math.min(L, clamp((perp - q.r) / pen + 0.5, 0, 1)); if (L <= 0) return 0;
+    }
+    return L;
+  },
+  /** Ceiling lamps and doors react to anyone within one module. */
+  update(a, ents, dt) {
+    for (const m of a.list) {
+      if (!m.stats.walkable) continue;
+      let near = false; for (const e of ents) if (Math.hypot(e.x - m.gx, e.y - m.gy) <= 1) { near = true; break; }
+      m.lamp = near ? Math.min(1, (m.lamp || 0) + dt * 4) : Math.max(0, (m.lamp || 0) - dt * 0.8);
+      if (m.has('door')) m.open = clamp((m.open || 0) + (near ? 1 : -1) * dt * 3, 0, 1);
+    }
+  },
+  passes(m) { return !!m && m.stats.walkable && (!m.has('door') || (m.open || 0) > 0.5); },
+  /** Sun shafts inside: start on window / open-door hull edges that face the star, march until a wall. */
+  shafts(a, o) {
+    const sl = V.rot(o.d.x, o.d.y, -a.angle), tr = { x: -sl.x, y: -sl.y }, out = [], K = 5, step = 0.08;
+    for (const m of a.list) {
+      const glass = !!m.stats.glass, door = m.has('door') && (m.open || 0) > 0.5;
+      if (!glass && !door) continue;
+      for (const d of DIR4) {
+        if (a.at(m.gx + d.x, m.gy + d.y)) continue;   // only edges that open onto space
+        const facing = d.x * sl.x + d.y * sl.y; if (facing < 0.05) continue;
+        const ex = m.gx + d.x * 0.5, ey = m.gy + d.y * 0.5, wp = a.gridToWorld(ex, ey), L = this.at(o, wp) * Math.min(1, facing * 1.6) * (door ? m.open : 1);
+        if (L < 0.02) continue;
+        for (let i = 0; i < K; i++) {
+          const f = (i + 0.5) / K - 0.5, sx = ex - d.y * f - d.x * 0.001, sy = ey + d.x * f - d.y * 0.001;
+          let px = sx, py = sy, cx = m.gx, cy = m.gy;
+          for (let n = 0; n < 600; n++) {
+            const qx = px + tr.x * step, qy = py + tr.y * step, nx = Math.round(qx), ny = Math.round(qy);
+            if (nx !== cx || ny !== cy) { if (!this.passes(a.at(nx, ny))) break; cx = nx; cy = ny; }
+            px = qx; py = qy;
+          }
+          out.push({ x0: sx, y0: sy, x1: px, y1: py, w: 1 / K, L });
+        }
+      }
+    }
+    return out;
+  },
+  /** Darkness mask for the inside of `a`, in grid space (8 px a cell, smoothed when drawn). */
+  mask(a, o, build) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const m of a.list) { x0 = Math.min(x0, m.gx); y0 = Math.min(y0, m.gy); x1 = Math.max(x1, m.gx); y1 = Math.max(y1, m.gy); }
+    const S = 8, W = (x1 - x0 + 3) * S, H = (y1 - y0 + 3) * S, cv = this._cv || (this._cv = document.createElement('canvas'));
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const c = cv.getContext('2d'), X = gx => (gx - x0 + 1.5) * S, Y = gy => (gy - y0 + 1.5) * S;
+    c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, W, H);
+    c.fillStyle = `rgba(2,4,9,${build ? 0.25 : 0.9})`;
+    for (const m of a.list) if (m.stats.walkable) c.fillRect(X(m.gx - 0.5), Y(m.gy - 0.5), S, S);
+    c.globalCompositeOperation = 'destination-out';
+    for (const m of a.list) {
+      const lv = m.lamp || 0; if (lv < 0.01 || !m.stats.walkable) continue;
+      const cx = X(m.gx), cy = Y(m.gy), g = c.createRadialGradient(cx, cy, 0, cx, cy, S * 0.75);
+      g.addColorStop(0, `rgba(0,0,0,${0.92 * lv})`); g.addColorStop(1, `rgba(0,0,0,${0.62 * lv})`);
+      c.fillStyle = g; c.fillRect(X(m.gx - 0.5), Y(m.gy - 0.5), S, S);
+    }
+    const shafts = this.shafts(a, o);
+    c.lineCap = 'butt';
+    for (const s of shafts) { c.strokeStyle = `rgba(0,0,0,${0.95 * s.L})`; c.lineWidth = s.w * S * 1.15; c.beginPath(); c.moveTo(X(s.x0), Y(s.y0)); c.lineTo(X(s.x1), Y(s.y1)); c.stroke(); }
+    c.globalCompositeOperation = 'source-over';
+    return { cv, x0: x0 - 1.5, y0: y0 - 1.5, w: (x1 - x0 + 3), h: (y1 - y0 + 3), shafts };
+  },
+};
+
 class Renderer {
   constructor() {
     this.cv = $('#view'); this.ctx = this.cv.getContext('2d');
     this.sc = $('#stars'); this.sctx = this.sc.getContext('2d');
+    this.hc = $('#hi'); this.hctx = this.hc.getContext('2d');   // ships, crew, light: full resolution, painted
     this.vec = new VectorLayer($('#vec'));
     this.resize(); addEventListener('resize', () => this.resize());
   }
-  resize() { const W = innerWidth, H = innerHeight; this.px = clamp(Math.round(Math.min(W, H) / 240), 2, 4); for (const c of [this.cv, this.sc]) { c.width = Math.ceil(W / this.px); c.height = Math.ceil(H / this.px); } }
+  resize() { const W = innerWidth, H = innerHeight; this.px = clamp(Math.round(Math.min(W, H) / 240), 2, 4); for (const c of [this.cv, this.sc]) { c.width = Math.ceil(W / this.px); c.height = Math.ceil(H / this.px); } this.hiMax = Math.min(devicePixelRatio || 1, 2); this.hiScale = Math.min(this.hiScale || this.hiMax, this.hiMax); const dpr = this.hiScale; this.hc.width = Math.ceil(W * dpr); this.hc.height = Math.ceil(H * dpr); this.k = this.hc.width / this.cv.width; }
+  /** Ship layer resolution follows the framerate: drop a step when it sags, climb back after a steady spell (hysteresis). */
+  adapt(fps, dt) {
+    this._slow = fps < 48 ? (this._slow || 0) + dt : 0; this._fast = fps > 58 ? (this._fast || 0) + dt : 0;
+    if (this._slow > 1 && this.hiScale > 1) { this.hiScale = Math.max(1, this.hiScale - 0.5); this._slow = 0; this.resize(); }
+    else if (this._fast > 6 && this.hiScale < this.hiMax) { this.hiScale = Math.min(this.hiMax, this.hiScale + 0.25); this._fast = 0; this.resize(); }
+  }
   toBuf(cx, cy) { return { x: cx / innerWidth * this.cv.width, y: cy / innerHeight * this.cv.height }; }
   render(game) {
     const c = this.ctx, W = this.cv.width, H = this.cv.height, st = game.sm.cur;
+    const hc = this.hctx, k = this.k; hc.setTransform(1, 0, 0, 1, 0, 0); hc.clearRect(0, 0, this.hc.width, this.hc.height);
+    const now = performance.now(), dt = Math.min(0.1, (now - (this._lt || now)) / 1000); this._lt = now;
+    this.adapt(game.fps, dt);
     if (st.name === 'galaxy') { this.sctx.setTransform(1, 0, 0, 1, 0, 0); this.sctx.fillStyle = '#04050b'; this.sctx.fillRect(0, 0, W, H); this.vec.root.setAttribute('display', 'none'); game.galaxyView.render(c, W, H); return; }
     this.vec.root.removeAttribute('display');
     const cam = game.camera, world = game.world, sys = world.system, vr = cam.viewR(W, H);
@@ -1738,20 +2099,23 @@ class Renderer {
     if (game.started) world.updateFields([{ pos: cam, r: vr }]);   // wake clumps the camera can see
     cam.apply(c, W, H);
     for (const r of world.activeRocks) if (V.dist(r.pos, cam) < vr + r.radius && r.radius * cam.zoom > 0.5) this.drawAsteroid(c, r, cam);
-    const v = { t: game.time };
-    for (const b of world.free) {
-      if (!(b instanceof Assembly) || V.dist(b.pos, cam) > vr + b.boundR || b.boundR * cam.zoom < 1) continue;
-      v.interior = (st.name === 'walk' && b === game.crew.host) || (st.name === 'build' && b === game.ship);
-      this.drawAssembly(c, b, v, cam);
-    }
-    if (st.name === 'walk' || st.name === 'build') this.drawCrew(c, game.crew, cam);
-    if (st.name === 'build') game.build.drawOverlay(c, cam);
     for (const b of world.free) if (b.beams && b.beams.length) this.drawBeams(c, b, cam);
     this.drawParticles(c, world.fx, cam);
     if (game.debug) this.drawDebug(c, game, cam);
     c.setTransform(1, 0, 0, 1, 0, 0);
-    this.drawMarkers(c, game, W, H);
-    if (game.target && st.name !== 'build') this.drawTarget(c, game, W, H);
+    // ships on the full-resolution layer, in the same camera
+    const z = cam.zoom, cz = Math.cos(cam.rot) * z * k, sz = Math.sin(cam.rot) * z * k, camT = () => hc.setTransform(cz, sz, -sz, cz, (W / 2 + cam.jx) * k, (H / 2 + cam.offY + cam.jy) * k);
+    hc.imageSmoothingEnabled = true; camT();
+    const v = { t: game.time, dt, build: st.name === 'build' };
+    for (const b of world.free) {
+      if (!(b instanceof Assembly) || V.dist(b.pos, cam) > vr + b.boundR || b.boundR * cam.zoom < 1) continue;
+      v.interior = (st.name === 'walk' && b === game.crew.host) || (st.name === 'build' && b === game.ship);
+      this.drawShip(hc, b, v, cam, game, k);
+    }
+    if (st.name === 'build') game.build.drawOverlay(hc, cam);
+    hc.setTransform(k, 0, 0, k, 0, 0);
+    this.drawMarkers(hc, game, W, H);
+    if (game.target && st.name !== 'build') this.drawTarget(hc, game, W, H);
   }
   drawStars(c, cam, W, H, seed) {
     c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#04050b'; c.fillRect(0, 0, W, H);
@@ -1838,31 +2202,93 @@ class Renderer {
     c.setTransform(1, 0, 0, 1, 0, 0);
   }
   drawAsteroid(c, a, cam) { const s = a.baseR * 2 * a.scale; c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.drawImage(a.getSprite(), -s / 2, -s / 2, s, s); c.restore(); }
-  drawAssembly(c, a, v, cam) {
-    c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U);
-    for (const m of a.list) { c.save(); c.translate((m.gx - a.com.x) * 16, (m.gy - a.com.y) * 16); m.draw(c, v); c.restore(); }
+  /** Painted ship: cached module art + live bits, sun shading and shadows, and inside: walls, darkness, shafts, lamps. */
+  drawShip(c, a, v, cam, game, k) {
+    const o = Light.sun(game.world, a), px = 16 * U * cam.zoom * k, crewHere = game.crew.host === a, local = () => { c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U); };
+    Light.update(a, crewHere ? [{ x: game.crew.x, y: game.crew.y }] : [], v.dt);
+    const sl = V.rot(o.d.x, o.d.y, -a.angle);
+    c.save(); local();
+    const g = c.createLinearGradient(sl.x * 8, sl.y * 8, -sl.x * 8, -sl.y * 8);
+    g.addColorStop(0, 'rgba(255,236,200,.38)'); g.addColorStop(0.4, 'rgba(255,236,200,0)'); g.addColorStop(0.55, 'rgba(0,0,10,0)'); g.addColorStop(1, 'rgba(0,0,12,.55)');
+    for (const m of a.list) {
+      const inside = v.interior && m.stats.walkable;
+      c.save(); c.translate((m.gx - a.com.x) * 16, (m.gy - a.com.y) * 16);
+      c.save(); if (m.stats.rotatable) c.rotate(m.rot * Math.PI / 2);
+      c.drawImage(Art.sprite(m, v.interior, px), -10, -10, 20, 20);
+      Art.live(c, m, v);
+      c.restore();
+      Art.damage(c, m);
+      if (!inside) {   // hull faces: sunlit side warm, far side and eclipse cold
+        const L = v.build ? Math.max(0.7, Light.at(o, a.worldOf(m))) : Light.at(o, a.worldOf(m));   // build mode keeps parts readable
+        if (L > 0.01) { c.globalAlpha = L; c.fillStyle = g; c.fillRect(-8, -8, 16, 16); c.globalAlpha = 1; }
+        if (L < 0.99) { c.fillStyle = `rgba(0,1,8,${0.78 * (1 - L)})`; c.fillRect(-8, -8, 16, 16); }
+        if (v.interior && !v.build) { c.fillStyle = 'rgba(0,0,0,.3)'; c.fillRect(-8, -8, 16, 16); }
+      }
+      c.restore();
+    }
     if (v.interior) this.drawWalls(c, a);
+    c.restore();
+    if (v.interior && crewHere) this.drawCrew(c, game.crew, cam);
+    c.save(); local();
+    if (v.interior) {
+      const mk = Light.mask(a, o, v.build);
+      c.drawImage(mk.cv, (mk.x0 - a.com.x) * 16, (mk.y0 - a.com.y) * 16, mk.w * 16, mk.h * 16);
+      const op = c.globalCompositeOperation; c.globalCompositeOperation = 'lighter'; c.lineCap = 'butt';
+      const sc = o.color;
+      c.save(); c.beginPath(); for (const m of a.list) if (m.stats.walkable) c.rect((m.gx - a.com.x) * 16 - 8, (m.gy - a.com.y) * 16 - 8, 16, 16); c.clip();   // light stays in the rooms
+      for (const s of mk.shafts) { c.strokeStyle = sc; c.globalAlpha = 0.38 * s.L; c.lineWidth = s.w * 16 * 1.1; c.beginPath(); c.moveTo((s.x0 - a.com.x) * 16, (s.y0 - a.com.y) * 16); c.lineTo((s.x1 - a.com.x) * 16, (s.y1 - a.com.y) * 16); c.stroke(); }
+      c.globalAlpha = 1;
+      for (const m of a.list) {
+        const lv = m.lamp || 0; if (lv < 0.01 || !m.stats.walkable) continue;
+        const x = (m.gx - a.com.x) * 16, y = (m.gy - a.com.y) * 16, gl = c.createRadialGradient(x, y, 0, x, y, 11);
+        gl.addColorStop(0, `rgba(255,190,120,${0.13 * lv})`); gl.addColorStop(1, 'rgba(255,160,90,0)'); c.fillStyle = gl; c.fillRect(x - 11, y - 11, 22, 22);
+      }
+      c.globalCompositeOperation = op; c.restore();
+    }
     for (const m of a.list) { c.save(); c.translate((m.gx - a.com.x) * 16, (m.gy - a.com.y) * 16); m.drawEffects(c, v); c.restore(); }
     c.restore();
   }
+  /** Inside walls: worn metal; glass where a viewport meets space; a hatch edge where a door does. */
   drawWalls(c, a) {
-    c.fillStyle = '#c3c8d0';
     for (const m of a.list) {
       if (!m.stats.walkable) continue;
       const lx = (m.gx - a.com.x) * 16, ly = (m.gy - a.com.y) * 16;
-      for (const d of DIR4) { const n = a.at(m.gx + d.x, m.gy + d.y); if (n && n.stats.walkable) continue; const x = lx + d.x * 7, y = ly + d.y * 7; if (d.x) c.fillRect(x - 1.5, y - 8.5, 3, 17); else c.fillRect(x - 8.5, y - 1.5, 17, 3); }
+      for (const d of DIR4) {
+        const n = a.at(m.gx + d.x, m.gy + d.y); if (n && n.stats.walkable) continue;
+        const x = lx + d.x * 7, y = ly + d.y * 7, r = d.x ? [x - 1.5, y - 8.5, 3, 17] : [x - 8.5, y - 1.5, 17, 3];
+        if (m.stats.glass && !n) {
+          c.fillStyle = 'rgba(150,215,240,.28)'; c.fillRect(...r);
+          c.fillStyle = 'rgba(230,250,255,.5)'; if (d.x) c.fillRect(x - 0.3, y - 8, 0.6, 16); else c.fillRect(x - 8, y - 0.3, 16, 0.6);
+          c.fillStyle = '#23272c'; if (d.x) { c.fillRect(x - 1.6, y - 8.6, 3.2, 1.4); c.fillRect(x - 1.6, y + 7.2, 3.2, 1.4); } else { c.fillRect(x - 8.6, y - 1.6, 1.4, 3.2); c.fillRect(x + 7.2, y - 1.6, 1.4, 3.2); }
+          continue;
+        }
+        const shut = m.has('door') && !n ? 1 - (m.open || 0) : 1;
+        c.fillStyle = '#08090a'; c.fillRect(r[0] - 0.3, r[1] - 0.3, r[2] + 0.6, r[3] + 0.6);
+        if (shut < 1) { Art.hazard(c, ...r); c.globalAlpha = shut; }
+        const gr = d.x ? c.createLinearGradient(r[0], 0, r[0] + 3, 0) : c.createLinearGradient(0, r[1], 0, r[1] + 3);
+        gr.addColorStop(0, '#656c75'); gr.addColorStop(0.5, '#3b4047'); gr.addColorStop(1, '#22252a');
+        c.fillStyle = gr; c.fillRect(...r);
+        c.fillStyle = 'rgba(255,245,230,.16)'; if (d.x) c.fillRect(x - d.x * 1.3 - 0.25, y - 8, 0.5, 16); else c.fillRect(x - 8, y - d.y * 1.3 - 0.25, 16, 0.5);
+        c.globalAlpha = 1;
+      }
     }
   }
   drawCrew(c, crew, cam) {
     const a = crew.host; if (!a) return;
     c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U); c.translate((crew.x - a.com.x) * 16, (crew.y - a.com.y) * 16); c.rotate(crew.face + Math.PI / 2);
-    c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(1, 1, 4, 2.6, 0, 0, TAU); c.fill();
+    const sh = c.createRadialGradient(0.8, 1, 0.5, 0.8, 1, 5); sh.addColorStop(0, 'rgba(0,0,0,.5)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = sh; c.beginPath(); c.ellipse(0.8, 1, 5, 3.6, 0, 0, TAU); c.fill();
     const sw = Math.sin(crew.walk) * 2.2;
-    c.fillStyle = '#1f2a44'; c.fillRect(-2.6, -1 + sw, 2, 3); c.fillRect(0.6, -1 - sw, 2, 3);
-    c.fillStyle = '#e8792a'; c.fillRect(-3.8, -1.6, 7.6, 3.4);
-    c.fillStyle = '#f2b37a'; c.fillRect(-4.4, -1 - sw * 0.5, 1.2, 2.2); c.fillRect(3.2, -1 + sw * 0.5, 1.2, 2.2);
-    c.fillStyle = '#6b3b1d'; c.beginPath(); c.arc(0, 0, 2.2, 0, TAU); c.fill();
-    c.fillStyle = '#f2b37a'; c.fillRect(-1, -2.4, 2, 1);
+    for (const [x, d] of [[-1.7, 1], [1.7, -1]]) { c.fillStyle = '#15171b'; Art.rr(c, x - 1.1, -0.2 + sw * d, 2.2, 3.4, 0.8); c.fill(); c.fillStyle = '#2d2a26'; Art.rr(c, x - 1, 2 + sw * d, 2, 1.4, 0.5); c.fill(); }
+    c.fillStyle = '#26292e'; Art.rr(c, -2.6, 1.2, 5.2, 2.4, 1); c.fill();   // backpack
+    c.fillStyle = '#3a8f7a'; c.fillRect(-1.6, 2.4, 3.2, 0.4);
+    const j = c.createLinearGradient(-4, -2, 4, 2); j.addColorStop(0, '#5a4e44'); j.addColorStop(1, '#2a2420');
+    c.fillStyle = '#0c0d0e'; Art.rr(c, -4.3, -2.1, 8.6, 4.3, 1.8); c.fill(); c.fillStyle = j; Art.rr(c, -4, -1.8, 8, 3.7, 1.6); c.fill();
+    c.fillStyle = '#e07a2a'; c.fillRect(-3.6, -0.3, 0.6, 1.4); c.fillRect(3, -0.3, 0.6, 1.4);   // reflective trim
+    for (const [x, d] of [[-4.6, -1], [4.6, 1]]) { c.fillStyle = '#4a3f37'; Art.rr(c, x - 0.8, -1.4 + sw * 0.5 * d, 1.6, 2.6, 0.7); c.fill(); c.fillStyle = '#c99a72'; c.beginPath(); c.arc(x, -1.6 + sw * 0.5 * d, 0.6, 0, TAU); c.fill(); }
+    const hd = c.createRadialGradient(-0.6, -0.6, 0.3, 0, 0, 2.4); hd.addColorStop(0, '#5a3a26'); hd.addColorStop(1, '#24160e');
+    c.fillStyle = hd; c.beginPath(); c.arc(0, -0.2, 2.2, 0, TAU); c.fill();
+    c.fillStyle = '#c99a72'; c.beginPath(); c.ellipse(0, -2.1, 1.3, 0.7, 0, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(120,230,255,.8)'; c.fillRect(-1, -2.6, 2, 0.35);   // visor glint
     c.restore();
   }
   drawBeams(c, a, cam) {
@@ -2490,7 +2916,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
