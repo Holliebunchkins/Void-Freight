@@ -2923,6 +2923,17 @@ class VectorLayer {
               hull, and walls stop it.
      lamps  : ceiling lights wake within one module of anyone walking, then fade out. */
 const Art = {
+  /** A hot core: dull red → orange → yellow → white, with a halo. h 0..1. */
+  heat(c, h) {
+    const st = [[0, [110, 18, 8]], [0.3, [255, 60, 20]], [0.55, [255, 150, 40]], [0.8, [255, 232, 130]], [1, [255, 255, 248]]];
+    let i = 1; while (i < st.length - 1 && st[i][0] < h) i++;
+    const [a0, c0] = st[i - 1], [a1, c1] = st[i], f = Math.min(1, Math.max(0, (h - a0) / (a1 - a0 || 1))), col = c0.map((v, k) => Math.round(v + (c1[k] - v) * f)).join(',');
+    const fl = 0.92 + 0.08 * Math.sin(performance.now() / 90), op = c.globalCompositeOperation; c.globalCompositeOperation = 'lighter';
+    const R = 6 + 9 * h, g = c.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, `rgba(${col},${(0.35 + 0.65 * h) * fl})`); g.addColorStop(5.3 / R, `rgba(${col},${(0.25 + 0.6 * h) * fl})`); g.addColorStop(1, `rgba(${col},0)`);
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, R, 0, TAU); c.fill();
+    c.globalCompositeOperation = op;
+  },
   cache: new Map(), ps: 1,
   // cyberpunk neon scheme: matte charcoal / gunmetal hulls, light strips in a few hot colours
   NEON: { magenta: '#ff3fb4', cyan: '#3ff0ff', violet: '#a46bff', amber: '#ffb43f' },
@@ -3447,6 +3458,7 @@ class Renderer {
         if (L < 0.99) { c.fillStyle = `rgba(0,1,8,${0.78 * (1 - L)})`; c.fillRect(-8, -8, 16, 16); }
         if (v.interior && !v.build) { c.fillStyle = 'rgba(0,0,0,.3)'; c.fillRect(-8, -8, 16, 16); }
       }
+      if (a === game.ship && m.caps && m.caps.has('jump')) { const h = game.jumpHeat(); if (h > 0.005) Art.heat(c, h); }   // white hot after a jump, cooling to normal
       if (spr.em && !inside) {   // neon strips are self-lit: they shine on the night side too
         c.save(); if (m.stats.rotatable) c.rotate(m.rot * Math.PI / 2);
         c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.8; c.drawImage(spr.em, -10, -10, 20, 20); c.restore();
@@ -4015,7 +4027,7 @@ class Game {
     const P = this.db.player, rec = P && this.galaxy.byKey.get(P.sys) || this.galaxy.home;
     this.world.loadSystem(rec); this.db.apply(this.world);
     this.credits = P ? P.credits : CFG.START_CREDITS; this.research = P && P.research || 0; this.paid = true;
-    this.jumpCool = null; if (P && P.jc) { const [h, l] = P.jc.split(',').map(Number); this.jumpCool = { until: 0, heatUntil: h, load: l }; }   // a hot drive stays hot through a reload
+    this.jumpCool = null; if (P && P.jc) { const [h, l] = P.jc.split(',').map(Number); this.jumpCool = { until: 0, heat: h, load: l }; }   // a hot drive stays hot through a reload
     try { this.roster = (P && P.crew ? JSON.parse(P.crew) : []).map(c => CrewSim.upgrade(c)); } catch (_) { this.roster = []; }
     try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; }
     try { const K = P && P.contracts ? JSON.parse(P.contracts) : {}; this.contracts = K.list || []; this.rep = K.rep == null ? 1 : K.rep; } catch (_) { this.contracts = []; this.rep = 1; } this._contractDay = null;
@@ -4238,6 +4250,10 @@ class Game {
   }
   // ---- jumping
   /** The drive's heat: a short hop barely warms it, a jump at the edge of its range needs a long cool-down. */
+  /** Crew calibrating the jump drive also vent its heat: each adds 0.5× + 0.25× per level (a veteran: +1.75×). */
+  jumpCoolRate() { const k = this.roster.filter(c => c.home === 'ship' && c.job === 'jump' && c.state === 'working'); return { n: k.length, rate: 1 + k.reduce((t, c) => t + 0.5 + 0.25 * CrewSim.lvl(c, 'jump'), 0) }; }
+  /** 0 (cold) … 1 (white hot), for the drive's core glow. sqrt: even a short hop glows red for a while. */
+  jumpHeat() { const jc = this.jumpCool; return jc && jc.heat > 0 ? Math.sqrt(Math.min(1, jc.heat / CFG.JUMP_COOL_MAX)) : 0; }
   static jumpCooldown(load) { return CFG.JUMP_COOL_MIN + (CFG.JUMP_COOL_MAX - CFG.JUMP_COOL_MIN) * load * load; }
   jumpFuel(dLy) { return dLy * CFG.JUMP_FUEL_PER_LY * this.ship.mass / 30; }
   jumpCheck(star) {
@@ -4250,7 +4266,7 @@ class Game {
     if (s.fuel < this.jumpFuel(d)) return 'not enough fuel';
     const jc = this.jumpCool;
     if (jc && jc.until === Infinity) return 'jump drive cooling down (updating this system)';
-    if (jc && this.world.time < jc.heatUntil) return `jump drive cooling down: ${fmtTime(jc.heatUntil - this.world.time)} (last jump used ${Math.round(jc.load * 100)}% of its range)`;
+    if (jc && jc.heat > 0) { const r = this.jumpCoolRate(); return `jump drive cooling down: ${fmtTime(jc.heat / r.rate)} (last jump used ${Math.round(jc.load * 100)}% of its range${r.n ? ` · ${r.n} tending it, cooling ${r.rate.toFixed(1)}× faster` : ' · tend it to cool faster'})`; }
     return true;
   }
   jump(star) {
@@ -4269,7 +4285,7 @@ class Game {
     if (aim !== S) { const da = V.dist({ x: px, y: py }, aim.pos); if (da < aim.wellR * 1.3) { const k = aim.wellR * 1.3 / (da || 1); px = aim.pos.x + (px - aim.pos.x) * k; py = aim.pos.y + (py - aim.pos.y) * k; } }
     const rr = Math.hypot(px - S.pos.x, py - S.pos.y), vc = Math.sqrt(CFG.G * S.mass / rr), th = Math.atan2(py - S.pos.y, px - S.pos.x);
     s.unpark(); s.pos = { x: px, y: py }; s.vel = { x: S.vel.x - Math.sin(th) * vc, y: S.vel.y + Math.cos(th) * vc }; s.angVel = 0;
-    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity, load, heatUntil: this.world.time + Game.jumpCooldown(load) };   // cools down once this system is caught up and saved
+    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity, load, heat: Game.jumpCooldown(load) };   // heat: seconds of cooling left at the untended rate   // cools down once this system is caught up and saved
     this.target = sys.colonies[0] || null; this.autopilot.set('off'); this.setWarp(0);
     const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = 0; }));
     this.events.emit('jump', { to: star });
@@ -4342,6 +4358,7 @@ class Game {
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
     if (this.world.catchFrom != null) Catchup.run(this);
+    if (this.jumpCool && this.jumpCool.heat > 0) this.jumpCool.heat = Math.max(0, this.jumpCool.heat - dt * this.jumpCoolRate().rate);
     if (this.jumpCool && this.jumpCool.until === Infinity) { this.save(); const n = performance.now(); this.jumpCool.ms = n - this.jumpCool.t0; this.jumpCool.until = n + this.jumpCool.ms; }   // cooldown = time the jump's update + save took
     CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
     if (this.target && !this.target.alive) this.target = null;
@@ -4382,7 +4399,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { jc: this.jumpCool && this.jumpCool.heatUntil > w.time ? `${Math.floor(this.jumpCool.heatUntil)},${this.jumpCool.load.toFixed(3)}` : '', sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
+    this.db.player = { jc: this.jumpCool && this.jumpCool.heat > 0 ? `${Math.ceil(this.jumpCool.heat)},${this.jumpCool.load.toFixed(3)}` : '', sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
