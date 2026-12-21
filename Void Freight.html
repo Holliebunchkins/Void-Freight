@@ -2164,7 +2164,7 @@ const Contracts = {
    Global things (wages, dividends, offers) already ran everywhere. */
 const Catchup = {
   MAX_STEPS: 400,
-  run(g) {
+  run(g, quiet) {
     const w = g.world, from = w.catchFrom, to = w.time; w.catchFrom = null;
     if (from == null || to - from < 60 || !g.ship) return null;
     const gap = to - from, step = Math.max(300, gap / this.MAX_STEPS), toast = g.hud.toast, save = g.save, notes = [];
@@ -2191,6 +2191,7 @@ const Catchup = {
     if (g.credits !== credits) lines.push(`your credits ${g.credits > credits ? '+' : '−'}$${Math.abs(Math.round(g.credits - credits)).toLocaleString()}`);
     const n = g.catchLog.length + notes.length, name = (w.system.star && w.system.star.name) || w.system.key;
     const rep = { gap, name, lines, events: n, notes };
+    if (quiet) { for (const m of notes) Comms.post(g, 'COMMS', `${name}: ${m}`, 'sys'); if (lines.length) Comms.post(g, 'COMMS', `◆ ${name}: ${lines.join(' · ')}.`, 'sys'); g.catchLog = null; g.lastBackground = rep; return rep; }
     if (n || lines.length) {
       for (const m of notes) Comms.post(g, 'COMMS', m, 'sys');
       Comms.post(g, 'COMMS', `◆ While you were away from ${name} (${fmtTime(gap)}): ${lines.length ? lines.join(' · ') : 'quiet'}${n ? ` — ${n} message${n > 1 ? 's' : ''} in the log` : ''}.`, 'sys');
@@ -2203,6 +2204,33 @@ const Catchup = {
     for (const c of g.roster) if (c.veteran && c.venture) co.set(Ventures.company(c), { fund: Ventures.fund(c), tier: Ventures.st(c).tier || 0 });
     for (const b of g.world.free) if (b instanceof Assembly && b.alive && b !== g.ship && b.claimed) { ore += b.oreTotal || 0; fuel += b.fuel || 0; }
     return { co, ore, fuel };
+  },
+};
+/* ===== 10c5. BACKGROUND ============================================
+   Systems you aren't in keep living. Every few real seconds one away system
+   that holds your structures or a company's is loaded into a hidden world,
+   caught up to now (the same Catchup as arriving), and stored again. */
+const Background = {
+  EVERY: 20000,   // ms of real time between visits
+  next: 0, turn: 0,
+  systems(g) { const here = g.world.system.key, out = []; for (const [k, n] of g.db.systems) if (k !== here && n.objects.some(o => o.c) && g.galaxy.byKey.has(k)) out.push(k); return out; },
+  tick(g, force) {
+    const now = performance.now(); if (!force && now < this.next) return null; this.next = now + this.EVERY;
+    const list = this.systems(g); if (!list.length) return null;
+    const key = list[this.turn++ % list.length], n = g.db.systems.get(key);
+    if (n.left == null || g.world.time - n.left < 600) return null;
+    return this.visit(g, key);
+  },
+  visit(g, key) {
+    const real = g.world, sh = new World(g.galaxy, new Events()); sh.time = real.time;
+    let rep = null;
+    try {
+      sh.loadSystem(g.galaxy.byKey.get(key)); g.db.apply(sh);
+      g.world = sh; rep = Catchup.run(g, true);
+      g.db.capture(sh, null);
+    } catch (e) { console.warn('background visit failed', key, e); }
+    finally { g.world = real; }
+    return rep;
   },
 };
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
@@ -4275,7 +4303,7 @@ class Game {
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
     if (this.world.catchFrom != null) Catchup.run(this);
-    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this);
+    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
     if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
@@ -4323,7 +4351,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture, Catchup };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture, Catchup, Background };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
