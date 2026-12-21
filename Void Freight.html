@@ -1782,7 +1782,7 @@ const Fleet = {
       c.ledger = c.ledger || {};
       if (!c.vessel) { c.fwhy = ''; continue; }
       const v = hosts.get(c.vessel);
-      if (!v) { c.fwhy = 'away with ' + (c.vesselName || 'their vessel'); continue; }
+      if (!v) { c.fwhy = c.summon ? `jumping to you · arrives in ${fmtTime(Math.max(0, c.summon.at - g.world.time))}` : 'away with ' + (c.vesselName || 'their vessel'); continue; }
       c.vesselName = v.name; v.captain = c.id;
       if (!v.hasHelm) { c.fwhy = `${v.name} has no cockpit`; continue; }
       const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, st = c.fs || (c.fs = { leg: 0, eta: null }), cap = v.spec.fuelCap, who = Comms.handle(g, c);
@@ -2263,6 +2263,51 @@ const Background = {
   /** Finish a visit in progress right now (before a jump or a save touches the database). */
   flush(g) { return this.job ? this.work(g, Infinity) : null; },
 };
+/* ===== 10c6. SUMMON =================================================
+   Comm a friend in another system ("jump to me", "need backup") and they
+   bring their vessel, if it has a jump drive with the range and the fuel.
+   They spool up and climb out of their well first, then arrive beside you
+   and escort you. Their crew aboard come too. */
+const Summon = {
+  SPOOL: 600,   // s: undock, leave the well, spool the drive
+  find(g, sid) { const here = g.world.system.key; for (const [key, n] of g.db.systems) { if (key === here) continue; const i = n.objects.findIndex(o => o.id === sid); if (i >= 0) return { key, n, i, o: n.objects[i] }; } return null; },
+  /** Can this vessel (stored in another system) make the jump to where you are? '' if yes, else why not. */
+  check(g, f) {
+    const a = Assembly.fromString(f.o.mods, false); a.refresh(); const from = g.galaxy.byKey.get(f.key), d = from ? Galaxy.dist(from, g.world.system.rec) : Infinity, need = d * CFG.JUMP_FUEL_PER_LY * a.mass / 30;
+    if (!a.spec.jumpRating) return { why: `${f.o.n || 'my vessel'} has no jump drive — fit one and I'll come` };
+    if (d > a.jumpRange) return { why: `you're ${d.toFixed(1)} ly away and ${f.o.n || 'my vessel'} only reaches ${a.jumpRange.toFixed(1)} ly` };
+    if (a.fuel < need) return { why: `I need ${Math.ceil(need)} fuel for that jump and only have ${Math.floor(a.fuel)}` };
+    return { ok: true, d, need, a };
+  },
+  request(g, c) {
+    if (!c.veteran) return Comms.say(g, c, 'cant', { why: 'only a veteran can fly a vessel' });
+    if (!c.vessel) return Comms.say(g, c, 'cant', { why: 'I need a vessel first' });
+    if (CrewSim.hosts(g).has(c.vessel)) { Comms.captainBeh(g, c, 'escort'); return; }   // already in this system: just come over
+    if (c.summon) return Comms.post(g, Comms.handle(g, c), `Already on my way — about ${fmtTime(Math.max(0, c.summon.at - g.world.time))} out.`, 'crew');
+    Background.flush(g);
+    const f = this.find(g, c.vessel); if (!f) return Comms.say(g, c, 'cant', { why: 'I can\'t find my vessel' });
+    const r = this.check(g, f); if (!r.ok) return Comms.say(g, c, 'cant', { why: r.why });
+    c.summon = { from: f.key, at: g.world.time + this.SPOOL }; c.fwhy = `jumping to you · arrives in ${fmtTime(this.SPOOL)}`;
+    Comms.post(g, Comms.handle(g, c), `On my way! Spooling ${f.o.n || 'my vessel'}'s drive — ${r.d.toFixed(1)} ly, I'll be beside you in about ${fmtTime(this.SPOOL)}.`, 'crew');
+  },
+  tick(g) {
+    for (const c of g.roster) {
+      if (!c.summon || g.world.time < c.summon.at) continue;
+      const sm = c.summon; c.summon = null; Background.flush(g);
+      const f = this.find(g, c.vessel); if (!f) continue;
+      const r = this.check(g, f); if (!r.ok) { Comms.post(g, Comms.handle(g, c), `Can't make the jump after all: ${r.why}. Holding where I am.`, 'crew'); continue; }   // you moved on, or fuel changed
+      const o = f.o, a = r.a; f.n.objects.splice(f.i, 1);
+      if (o.c) { a.claimed = true; a.name = o.n || 'Vessel'; } a.sid = o.id; a.survivors = o.sv || 0; a.workT = g.world.time; a.lastT = g.world.time;
+      a.drainFuel(r.need); a.heat = Game.jumpCooldown(Math.min(1, r.d / a.jumpRange)); a.assist = false;
+      const s = g.ship, side = { x: Math.cos(s.angle), y: Math.sin(s.angle) }, k = 1.2 + 0.4 * g.world.free.filter(b => b.heat > 0).length;
+      a.angle = s.angle; a.pos = { x: s.pos.x + side.x * k, y: s.pos.y + side.y * k }; a.vel = { ...s.vel };
+      g.world.add(a); c.behavior = 'escort'; c.fs = { leg: 0, eta: null }; c.vesselName = a.name;
+      const crew = g.roster.filter(k2 => k2.home === a.sid && k2 !== c).length;
+      Comms.post(g, Comms.handle(g, c), `${a.name} jumped in on your ${side.x >= 0 ? 'starboard' : 'port'} side${crew ? ` with ${crew} crew aboard` : ''}. Drive's glowing — what do you need?`, 'crew');
+      g.hud.toast(`◆ ${c.name} jumped in to help (${r.d.toFixed(1)} ly from ${sm.from.split('/')[1]})`);
+    }
+  },
+};
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const fmtTime = s => s > 86400 ? (s / 86400).toFixed(1) + ' d' : s > 3600 ? (s / 3600).toFixed(1) + ' h' : s > 60 ? Math.ceil(s / 60) + ' min' : Math.ceil(s) + ' s';
 
@@ -2281,6 +2326,7 @@ const Comms = {
     { re: /\b(let (you |him |her |them )?go|accept( (it|the offer|their offer))?|take (the|their) offer)\b/, act: 'letgo' },
     { re: /\b(take (command|the helm)|captain|command|pilot)\b/, act: 'captain' },
     { re: /\b(give up|leave|hand back|release) (the )?(ship|vessel|command|helm)\b/, act: 'release' },
+    { re: /\b(jump (over )?(to|here)|come (here|help|to me|over|and help|find me|get me)|help me|i need (your )?help|need (some )?(help|backup)|get (over )?here|join me|back me up|backup|rescue me|bail me out)\b/, act: 'summon' },
     { re: /\b(escort|follow|guard|cover|wing(man)?)\b/, act: 'beh', beh: 'escort' },
     { re: /\b(haul|trade|trading|sell|deliver to (a |the )?colony|freight)\b/, act: 'beh', beh: 'hauler' },
     { re: /\b(keep station|hold station|stay|wait|park)\b/, act: 'beh', beh: 'station' },
@@ -2409,6 +2455,7 @@ const Comms = {
         g.setCaptain(c, v.sid); this.say(g, c, 'ack', { doing: 'taking command of ' + v.name }); continue;
       }
       if (act === 'release') { if (!c.vessel) { this.say(g, c, 'cant', { why: 'I\'m not commanding anything' }); continue; } const n = c.vesselName; g.setCaptain(c, ''); this.say(g, c, 'ack', { doing: 'handing back ' + n }); continue; }
+      if (act === 'summon') { Summon.request(g, c); continue; }
       if (act === 'beh') { this.captainBeh(g, c, verb.beh, place); continue; }
       if (act === 'base') { if (!place || place.sid === 'ship') { this.say(g, c, 'ask', { q: 'Which outpost' }); g.commsPending = { need: 'where', crew: [c], order: { verb } }; break; } c.base = place.sid; c.fs = { leg: 0, eta: null }; this.say(g, c, 'ack', { doing: 'using ' + place.a.name + ' as base' }); continue; }
     }
@@ -4373,7 +4420,7 @@ class Game {
     for (const b of this.world.free) if (b.heat > 0 && b !== this.ship) b.heat = Math.max(0, b.heat - dt * this.jumpCoolRate(b.sid).rate);   // other vessels' drives
     if (this.jumpCool && this.jumpCool.heat > 0) this.jumpCool.heat = Math.max(0, this.jumpCool.heat - dt * this.jumpCoolRate().rate);
     if (this.jumpCool && this.jumpCool.until === Infinity) { this.save(); const n = performance.now(); this.jumpCool.ms = n - this.jumpCool.t0; this.jumpCool.until = n + this.jumpCool.ms; }   // cooldown = time the jump's update + save took
-    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
+    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Summon.tick(this); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this); Background.tick(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
     if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
@@ -4412,7 +4459,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { jc: this.jumpCool && this.jumpCool.heat > 0 ? `${Math.ceil(this.jumpCool.heat)},${this.jumpCool.load.toFixed(3)}` : '', sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
+    this.db.player = { jc: this.jumpCool && this.jumpCool.heat > 0 ? `${Math.ceil(this.jumpCool.heat)},${this.jumpCool.load.toFixed(3)}` : '', sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, summon: c.summon || undefined, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
@@ -4422,7 +4469,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture, Catchup, Background };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture, Catchup, Background, Summon };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
