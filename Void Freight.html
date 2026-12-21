@@ -2962,7 +2962,7 @@ class Camera {
     if (st.name === 'build') {
       const bs = game.build.ship, b = bs.list.length ? game.build.bounds() : { x0: 0, x1: 0, y0: 0, y1: 0 }, cg = { x: (b.x0 + b.x1) / 2 + game.buildPan.x, y: (b.y0 + b.y1) / 2 + game.buildPan.y }, cw = bs.list.length ? bs.gridToWorld(cg.x, cg.y) : { x: bs.pos.x, y: bs.pos.y };
       this.buildCenter = cg; cx = cw.x; cy = cw.y;
-      const visH = H * (1 - game.hud.panelFrac());
+      const visH = H * Math.max(0.25, 1 - (game.hud.panelFrac() || 0));   // the build panel can measure taller than the screen while a phone lays out
       tz = Math.min(W / ((b.x1 - b.x0 + 4) * CELL), visH / ((b.y1 - b.y0 + 4) * CELL)) * 0.95 * game.buildZoom;
       off = -(H - visH) / 2; this.rot = -bs.angle;
     } else {
@@ -4138,7 +4138,7 @@ class Game {
     try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; }
     try { const K = P && P.contracts ? JSON.parse(P.contracts) : {}; this.contracts = K.list || []; this.rep = K.rep == null ? 1 : K.rep; } catch (_) { this.contracts = []; this.rep = 1; } this._contractDay = null;
     try { this.rescued = (P && P.rescued ? JSON.parse(P.rescued) : []).map(c => Object.assign(CrewSim.upgrade(c), { rescued: true })); } catch (_) { this.rescued = []; } this.unread = 0; this.commsPending = null;
-    this.ship = P ? Assembly.fromString(P.mods) : new Assembly(); this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
+    this.ship = P ? Assembly.fromString(P.mods, false) : new Assembly();   // your ship as you built it — no prefab stand-in this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
     this.design = P ? P.design : this.ship.serialize();
     this.world.add(this.ship);
     this.target = null; this.autopilot.set('off'); this.warpIndex = 0; this.world.warp = 1; this.mapLevel = 0;
@@ -4439,11 +4439,12 @@ class Game {
   respawn() {
     this.credits = Math.max(0, this.credits - 150);
     this.ship.name = 'Derelict';
-    this.ship = Assembly.fromString(this.design.split(';').map(r => { const p = r.split(','); return [p[0], p[1], p[2], p[3], 0, 9999, 0, 0, 0].join(','); }).join(';'));
-    this.ship.name = 'Your ship'; this.ship.addFuel(this.ship.spec.fuelCap * 0.5);
+    this.ship = Assembly.fromString((this.design || '').split(';').filter(Boolean).map(r => { const p = r.split(','); return [p[0], p[1], p[2], p[3], 0, 9999, 0, 0, 0].join(','); }).join(';'), false);
+    this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.addFuel(this.ship.spec.fuelCap * 0.5);
     this.world.add(this.ship); this.autopilot.set('off'); this.setWarp(0);
     this.goToNearestColony();
     this.crew.board(this.ship); const c = this.ship.cockpit; if (c) this.crew.placeAt(c);
+    if (!this.ship.hasHelm) { this.sm.go('build'); this.hud.toast('Ship lost! Nothing to rebuild yet — build a new one here (add a Cockpit to fly).'); return; }
     this.sm.go('pilot'); this.hud.toast('Ship lost! Insurance rebuilt it at the nearest colony (−$150, cargo lost).');
   }
 
