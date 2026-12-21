@@ -632,6 +632,10 @@ const Jump = B => class extends B {
 /* ===== 6. MODULES ==================================================== */
 class Module extends Newtonian {
   static stats = { key: 'module', name: 'Module', mass: 1, cost: 10, hp: 40, color: '#8b96a3', walkable: false, rotatable: false, unique: false, desc: '' };
+  /** Tended stats: a crew member tuning this module adds tb (0.05 + 0.05 per skill level) to its output; fuel per second stays the same. */
+  get thr() { return (this.stats.thrust || 0) * (1 + (this.tb || 0)); }
+  get brn() { return (this.stats.burn || 0) / (1 + (this.tb || 0)); }
+  get tq() { return (this.stats.torque || 0) * (1 + (this.tb || 0)); }
   static resolve(C) {
     if (Object.hasOwn(C, '_resolved')) return C._resolved;
     const chain = [];
@@ -680,18 +684,18 @@ const Cockpit = register(class Cockpit extends Station(Torque(Storage(Walkable(M
 const CargoBay = register(class CargoBay extends Storage(Walkable(Module)) { static stats = { key: 'cargo', name: 'Cargo Bay', cost: 120, mass: 2, hp: 70, color: '#e2a12b', oreCap: 40, desc: 'Walkable hold, 40 ore.' }; });
 const FuelTank = register(class FuelTank extends Storage(Module) { static stats = { key: 'fuel', name: 'Fuel Tank', cost: 100, mass: 2, hp: 45, color: '#6b7078', fuelCap: 180, desc: '180 fuel.' }; });
 register(class FreightPod extends Storage(Module) { static stats = { key: 'pod', name: 'Freight Pod', cost: 160, mass: 2.5, hp: 60, color: '#b8792a', oreCap: 30, fuelCap: 50, desc: 'Blend: 30 ore + 50 fuel, not walkable.' }; });
-const MainEngine = register(class MainEngine extends Thrust(Module) { static stats = { key: 'engine', name: 'Main Engine', cost: 220, mass: 2.5, hp: 60, color: '#6a707a', thrust: 240, nozzle: 1, desc: '240 kN chemical. Rotate to aim it.' }; });
+const MainEngine = register(class MainEngine extends Thrust(Module) { static stats = { tend: 'engines', slots: 1, key: 'engine', name: 'Main Engine', cost: 220, mass: 2.5, hp: 60, color: '#6a707a', thrust: 240, nozzle: 1, desc: '240 kN chemical. Rotate to aim it.' }; });
 register(class HeavyEngine extends MainEngine {
   static stats = { key: 'heavy', name: 'Heavy Engine', cost: 480, mass: 5, hp: 90, color: '#4f555e', thrust: 520, burn: 1 / 560, nozzle: 1.3, desc: 'Inherits Main Engine. 520 kN, thirsty.' };
   drawBody(ctx, v) { super.drawBody(ctx, v); ctx.fillStyle = '#ffcc1a'; ctx.fillRect(-7, -6, 14, 1.5); ctx.fillStyle = '#1a1c21'; for (let i = -7; i < 7; i += 3) ctx.fillRect(i, -6, 1.5, 1.5); }
 });
-const RCSThruster = register(class RCSThruster extends MainEngine { static stats = { key: 'rcs', name: 'RCS Thruster', cost: 70, mass: 0.5, hp: 35, color: '#7d8590', thrust: 60, burn: 1 / 650, nozzle: 0.5, rcs: true, desc: 'Inherits Main Engine. Small, also fires to rotate.' }; });
-const TankEngine = register(class TankEngine extends Thrust(Storage(Module)) { static stats = { key: 'tankengine', name: 'Tank Engine', cost: 300, mass: 3, hp: 60, color: '#8e3a32', thrust: 130, fuelCap: 60, nozzle: 0.85, desc: 'Blend: 130 kN engine with its own 60 fuel.' }; });
-register(class VectorEngine extends Torque(Thrust(Module)) { static stats = { key: 'vector', name: 'Vector Engine', cost: 380, mass: 3, hp: 55, color: '#545b66', thrust: 160, torque: 15000, nozzle: 0.8, desc: 'Blend: engine + gyro in one block.' }; });
+const RCSThruster = register(class RCSThruster extends MainEngine { static stats = { tend: 'rcs', slots: 1, key: 'rcs', name: 'RCS Thruster', cost: 70, mass: 0.5, hp: 35, color: '#7d8590', thrust: 60, burn: 1 / 650, nozzle: 0.5, rcs: true, desc: 'Inherits Main Engine. Small, also fires to rotate.' }; });
+const TankEngine = register(class TankEngine extends Thrust(Storage(Module)) { static stats = { tend: 'engines', slots: 1, key: 'tankengine', name: 'Tank Engine', cost: 300, mass: 3, hp: 60, color: '#8e3a32', thrust: 130, fuelCap: 60, nozzle: 0.85, desc: 'Blend: 130 kN engine with its own 60 fuel.' }; });
+register(class VectorEngine extends Torque(Thrust(Module)) { static stats = { tend: 'engines', slots: 1, key: 'vector', name: 'Vector Engine', cost: 380, mass: 3, hp: 55, color: '#545b66', thrust: 160, torque: 15000, nozzle: 0.8, desc: 'Blend: engine + gyro in one block.' }; });
 register(class CruiseDrive extends Thrust(Module) {
-  static stats = { key: 'cruise', name: 'Cruise Drive', cost: 450, mass: 4, hp: 60, color: '#3d5a80', thrust: 25, burn: 1 / 200000, nozzle: 0.9, cruise: true, desc: 'Fusion drive. Weak but sips fuel. Only outside gravity wells (C).' };
+  static stats = { tend: 'engines', slots: 1, key: 'cruise', name: 'Cruise Drive', cost: 450, mass: 4, hp: 60, color: '#3d5a80', thrust: 25, burn: 1 / 200000, nozzle: 0.9, cruise: true, desc: 'Fusion drive. Weak but sips fuel. Only outside gravity wells (C).' };
 });
-const Gyroscope = register(class Gyroscope extends Torque(Module) { static stats = { key: 'gyro', name: 'Gyroscope', cost: 180, mass: 1.5, hp: 50, color: '#59616c', torque: 40000, desc: 'Fuel-free rotation torque.' }; });
+const Gyroscope = register(class Gyroscope extends Torque(Module) { static stats = { tend: 'gyro', slots: 1, key: 'gyro', name: 'Gyroscope', cost: 180, mass: 1.5, hp: 50, color: '#59616c', torque: 40000, desc: 'Fuel-free rotation torque.' }; });
 const MiningLaser = register(class MiningLaser extends Miner(Module) { static stats = { key: 'laser', name: 'Mining Laser', cost: 260, mass: 1, hp: 40, color: '#6f7782', tend: 'mine', slots: 1, desc: 'Mines anything: rock, moons, planets, wrecks.' }; });
 const LandingGear = register(class LandingGear extends Gear(Module) { static stats = { key: 'gear', name: 'Landing Gear', cost: 60, mass: 0.5, hp: 80, color: '#4a4f57', desc: '+4 m/s safe touchdown each.' }; });
 register(class Door extends Walkable(Module) {
@@ -702,7 +706,7 @@ register(class Viewport extends Walkable(Module) { static stats = { key: 'window
 register(class Bunk extends Walkable(Module) { static stats = { key: 'bunk', name: 'Crew Bunk', cost: 150, mass: 1.5, hp: 50, color: '#5a5066', berths: 2, desc: 'Walkable. Sleeps 2 crew. Crew without a bunk stand by.' }; });
 register(class Lab extends Walkable(Module) { static stats = { key: 'lab', name: 'Research Lab', cost: 400, mass: 2, hp: 50, color: '#3f5a66', tend: 'research', slots: 2, desc: 'Walkable workstation (2 crew). Scientists here earn research points.' }; });
 register(class Refinery extends Storage(Module) { static stats = { key: 'refinery', name: 'Refinery', cost: 500, mass: 4, hp: 70, color: '#5a3f3f', tend: 'refine', slots: 1, fuelCap: 40, showTank: false, desc: 'Refiners turn ore into fuel here (1 t ore → 20 fuel).' }; });
-register(class JumpDrive extends Jump(Module) { static stats = { key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
+register(class JumpDrive extends Jump(Module) { static stats = { tend: 'jump', slots: 1, key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
 
 /* ===== 7. BODIES ===================================================== */
 const STAR_TYPES = {
@@ -891,9 +895,9 @@ class Assembly extends Body {
     const s = { fuelCap: 0, oreCap: 0, gear: 0, hpMax: 0, count: this.list.length, chem: [0, 0, 0, 0], cruise: [0, 0, 0, 0], gyroTorque: 0, jumpRating: 0, boundR: CELL, bottom: CELL / 2, angAccel: 0 };
     for (const m of this.list) {
       const st = m.stats;
-      s.fuelCap += st.fuelCap || 0; s.oreCap += st.oreCap || 0; s.gear += st.gearBonus || 0; s.hpMax += st.hp; s.jumpRating += st.jumpRating || 0;
-      if (m.has('thrust')) (st.cruise ? s.cruise : s.chem)[m.rot] += st.thrust;
-      if (m.has('torque')) s.gyroTorque += st.torque;
+      s.fuelCap += st.fuelCap || 0; s.oreCap += st.oreCap || 0; s.gear += st.gearBonus || 0; s.hpMax += st.hp; s.jumpRating += (st.jumpRating || 0) * (1 + (m.tb || 0));
+      if (m.has('thrust')) (st.cruise ? s.cruise : s.chem)[m.rot] += m.thr;
+      if (m.has('torque')) s.gyroTorque += m.tq;
     }
     const best = arr => { let bi = 0; for (let i = 1; i < 4; i++) if (arr[i] > arr[bi]) bi = i; return { x: -DIR4[bi].x, y: -DIR4[bi].y, thrust: arr[bi] }; };
     s.axis = best(s.chem); s.cruiseAxis = best(s.cruise);
@@ -918,7 +922,7 @@ class Assembly extends Body {
       const dx = (m.gx - cx) * CELL, dy = (m.gy - cy) * CELL;
       I += m.mass * (dx * dx + dy * dy + CELL * CELL / 6);
       bound = Math.max(bound, Math.hypot(dx, dy)); bottom = Math.max(bottom, dy);
-      if (m.has('thrust') && m.stats.rcs) { const f = m.force; rcsTau += Math.abs(dx * f.y - dy * f.x) * m.stats.thrust * 1e-3; }
+      if (m.has('thrust') && m.stats.rcs) { const f = m.force; rcsTau += Math.abs(dx * f.y - dy * f.x) * m.thr * 1e-3; }
     }
     this.inertia = I;
     const s = this.spec; s.boundR = bound + CELL; s.bottom = bottom + CELL / 2;
@@ -936,7 +940,7 @@ class Assembly extends Body {
   /** Remaining Δv (km/s) along the active push axis, from the fuel actually on board. */
   get deltaV() {
     const ax = this.activeAxis(), on = this.thrusters.filter(t => t.force.x === ax.x && t.force.y === ax.y && !!t.stats.cruise === (ax === this.spec.cruiseAxis));
-    const F = on.reduce((a, t) => a + t.stats.thrust, 0), burn = on.reduce((a, t) => a + t.stats.thrust * t.stats.burn, 0);
+    const F = on.reduce((a, t) => a + t.thr, 0), burn = on.reduce((a, t) => a + t.thr * t.brn, 0);
     return burn > 0 ? F * 1e-3 / this.mass * this.fuel / burn : 0;
   }
   drainFuel(amt) { const total = this.fuel; if (total <= 0 || amt <= 0) return; const k = Math.min(1, amt / total); for (const m of this.storage) m.fuel -= m.fuel * k; }
@@ -959,7 +963,7 @@ class Assembly extends Body {
     const fuelOK = this.fuel > 0.01;
     let maxTau = 1e-9;
     const allowed = t => t.stats.cruise ? (this.cruiseMode && !this.inWell) : (!this.cruiseMode || this.inWell || t.stats.rcs);
-    for (const t of this.thrusters) { const lp = this.local(t), f = t.force; t._tau = (lp.x * f.y - lp.y * f.x) * t.stats.thrust; if (allowed(t)) maxTau = Math.max(maxTau, Math.abs(t._tau)); }
+    for (const t of this.thrusters) { const lp = this.local(t), f = t.force; t._tau = (lp.x * f.y - lp.y * f.x) * t.thr; if (allowed(t)) maxTau = Math.max(maxTau, Math.abs(t._tau)); }
     for (const t of this.thrusters) {
       if (!fuelOK || !allowed(t)) { t.throttle = 0; continue; }
       const f = t.force, lin = f.x * L.x + f.y * L.y, tn = t._tau / maxTau;
@@ -986,16 +990,16 @@ class Assembly extends Body {
     const warped = world.warp > 1, fxOK = world.warp <= 10;
     for (const t of this.thrusters) {
       if (t.throttle <= 0) continue;
-      const F = t.stats.thrust * 1e-3 * t.throttle, fw = V.rot(t.force.x * F, t.force.y * F, this.angle), lp = this.local(t), r = V.rot(lp.x, lp.y, this.angle);
+      const F = t.thr * 1e-3 * t.throttle, fw = V.rot(t.force.x * F, t.force.y * F, this.angle), lp = this.local(t), r = V.rot(lp.x, lp.y, this.angle);
       if (warped) this.applyForce(fw.x, fw.y); else this.applyForceAt(fw.x, fw.y, r.x, r.y);
-      burn += t.stats.thrust * t.throttle * t.stats.burn * dt;
+      burn += t.thr * t.throttle * t.brn * dt;
       if (fxOK && Math.random() < t.throttle * (t.stats.rcs ? 0.35 : 0.9)) {
         const e = t.exhaust, w = this.gridToWorld(t.gx + e.x * 0.55, t.gy + e.y * 0.55), dw = V.rot(e.x, e.y, this.angle), sp = (70 + Math.random() * 60) * U, j = (Math.random() - 0.5) * 30 * U;
         world.fx.add(w.x, w.y, this.vel.x + dw.x * sp - dw.y * j, this.vel.y + dw.y * sp + dw.x * j, 0.25 + Math.random() * 0.35 * t.stats.nozzle, t.stats.cruise ? 'cx' : 'ex', (2.2 * t.stats.nozzle + 1) * U, 1);
       }
     }
     if (warped) this.angVel = 0;                  // attitude is held kinematically under warp
-    else for (const g of this.gyros) this.torque += g.stats.torque * 1e-6 * g.throttle;
+    else for (const g of this.gyros) this.torque += g.tq * 1e-6 * g.throttle;
     this.drainFuel(burn);
   }
   integrate(dt) { if (!this.parked) super.integrate(dt); }
@@ -1511,6 +1515,13 @@ defJob({ key: 'research', name: 'Research', verb: 'researching', complexity: 2.0
   g.research += perHour(6, dt, eff); return '';
 } });
 // A role is a starting specialty: the skills a hire already has. Anyone can learn any job.
+// Tuning jobs: nothing is produced; the crew member's module performs better while they work it.
+defJob({ key: 'engines', name: 'Tune engines', verb: 'tuning', complexity: 1.25, bonus: 'thrust', run: () => '' });
+defJob({ key: 'rcs', name: 'Tune RCS', verb: 'tuning', complexity: 1.0, bonus: 'thrust', run: () => '' });
+defJob({ key: 'gyro', name: 'Tune gyros', verb: 'tuning', complexity: 1.0, bonus: 'torque', run: () => '' });
+defJob({ key: 'jump', name: 'Calibrate jump drive', verb: 'calibrating', complexity: 2.0, bonus: 'jump range', run: () => '' });
+defRole({ key: 'mechanic', name: 'Mechanic', jobs: ['engines', 'rcs', 'gyro'] });
+defRole({ key: 'navigator', name: 'Navigator', jobs: ['jump', 'gyro'] });
 defRole({ key: 'miner', name: 'Miner', jobs: ['mine', 'repair'] });
 defRole({ key: 'refiner', name: 'Refiner', jobs: ['refine', 'mine'] });
 defRole({ key: 'engineer', name: 'Engineer', jobs: ['repair'] });
@@ -1555,18 +1566,22 @@ const CrewSim = {
       a.workT = now;
       const n = Math.min(400, Math.ceil(gap / 600)), dt = gap / n, berths = a.list.reduce((t, m) => t + (m.stats.berths || 0), 0);
       // workstation slots on this structure, per job: crew take them in roster order
-      const slots = {}, seat = new Map();
-      for (const m of a.list) if (m.stats.tend) slots[m.stats.tend] = (slots[m.stats.tend] || 0) + (m.stats.slots || 1);
-      crew.forEach((c, k) => { if (k < berths && tendParts(c.job).length) { const used = [...seat.values()].filter(j => j === c.job).length; seat.set(c, used < (slots[c.job] || 0) ? c.job : null); } });
+      const slots = {}, seat = new Map(), free = [];
+      for (const m of a.list) if (m.stats.tend) { slots[m.stats.tend] = (slots[m.stats.tend] || 0) + (m.stats.slots || 1); for (let q = 0; q < (m.stats.slots || 1); q++) free.push(m); }
+      crew.forEach((c, k) => { if (k < berths && tendParts(c.job).length) { const i = free.findIndex(m => m.stats.tend === c.job); seat.set(c, i < 0 ? null : free.splice(i, 1)[0]); } });
+      const tuned = new Map();
       for (let i = 0; i < n; i++) crew.forEach((c, k) => {
         const job = JOBS[c.job] || JOBS.idle, parts = tendParts(job.key), pn = parts.map(p => p.name).join(' or ');
         const why = !g.paid ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard'
           : parts.length && !slots[job.key] ? `needs a ${pn} aboard`
           : parts.length && !seat.get(c) ? `every ${pn} is already crewed`
           : job.run(a, c, dt, g, 0.6 + 0.2 * this.lvl(c, job.key));
-        c.state = why ? 'idle' : 'working'; c.why = why || job.verb + (c.skills[job.key] == null ? ' (learning)' : ''); c.homeName = a.name; c.sys = g.world.system.key;
+        const tm = !why && job.bonus ? seat.get(c) : null, tb = tm ? 0.05 + 0.05 * this.lvl(c, job.key) : 0;
+        if (tm) tuned.set(tm, Math.max(tuned.get(tm) || 0, tb));
+        c.state = why ? 'idle' : 'working'; c.why = why || job.verb + (tm ? ` ${tm.stats.name} · +${Math.round(tb * 100)}% ${job.bonus}` : '') + (c.skills[job.key] == null ? ' (learning)' : ''); c.homeName = a.name; c.sys = g.world.system.key;
         if (!why) this.learn(g, c, job.key, dt);
       });
+      for (const m of a.list) { const tb = tuned.get(m) || 0; if ((m.tb || 0) !== tb) { m.tb = tb; a.dirty = true; } }
     }
   },
   /** Hours of work from level n to n+1: 6 h, doubling each level (6, 12, 24, 48, 96), times the job's complexity (mining 1×, research 2×…). */
