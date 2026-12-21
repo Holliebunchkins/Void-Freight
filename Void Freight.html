@@ -313,7 +313,8 @@ const CFG = Object.freeze({
   PRICES: { iron: 4, ice: 6, plat: 28 },
   ORE_NAMES: { iron: 'Iron', ice: 'Ice', plat: 'Platinum' },
   ORE_COLORS: { iron: '#9a7a62', ice: '#a8e2f6', plat: '#e8d77a' },
-  FUEL_PRICE: 1.5, REPAIR_PRICE: 2, TOW_PRICE: 150, SELL_BACK: 0.8, JUMP_FUEL_PER_LY: 2,
+  FUEL_PRICE: 1.5, REPAIR_PRICE: 2, TOW_PRICE: 150, SELL_BACK: 0.8, JUMP_FUEL_PER_LY: 2, JUMP_COOL_MIN: 60, JUMP_COOL_MAX: 3600,   // drive cooldown (game s): min + (max − min) × load², load = distance ÷ range
+ 
   COLONY_LEVELS: [0, 150, 400, 900, 1800, 3500, 6000, 10000],
   // control dead-bands: commands below these are cut to zero; a settled controller stays quiet until
   // the error grows past the (larger) wake threshold — hysteresis, so it can't chatter on the edge
@@ -2638,7 +2639,7 @@ class GalaxyDB {
       q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1"${n.wk ? ' wk="1"' : ''}${n.left != null ? ` left="${Math.floor(n.left)}"` : ''}>${parts.join('')}</S>`);
     }
     const P = this.player;
-    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms><Rescued>${esc(P.rescued || '[]')}</Rescued><Contracts>${esc(P.contracts || '{}')}</Contracts></Player>` : '';
+    const pl = P ? `<Player${P.jc ? ` jc="${P.jc}"` : ''} sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms><Rescued>${esc(P.rescued || '[]')}</Rescued><Contracts>${esc(P.contracts || '{}')}</Contracts></Player>` : '';
     return `<G seed="${this.seed}" t="${+this.time.toFixed(2)}" v="3">${[1, 2, 3, 4].map(n => q[n].length ? `<Q n="${n}">${q[n].join('')}</Q>` : '').join('')}${pl}</G>`;
   }
   static fromXML(str) {
@@ -2653,7 +2654,7 @@ class GalaxyDB {
       for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', sv: +O.getAttribute('sv') || 0, w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
     }
     const P = kids(G, 'Player')[0];
-    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]', rescued: kids(P, 'Rescued')[0] ? kids(P, 'Rescued')[0].textContent : '[]', contracts: kids(P, 'Contracts')[0] ? kids(P, 'Contracts')[0].textContent : '{}' };
+    if (P) db.player = { jc: P.getAttribute('jc') || '', sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]', rescued: kids(P, 'Rescued')[0] ? kids(P, 'Rescued')[0].textContent : '[]', contracts: kids(P, 'Contracts')[0] ? kids(P, 'Contracts')[0].textContent : '{}' };
     return db;
   }
 }
@@ -4014,6 +4015,7 @@ class Game {
     const P = this.db.player, rec = P && this.galaxy.byKey.get(P.sys) || this.galaxy.home;
     this.world.loadSystem(rec); this.db.apply(this.world);
     this.credits = P ? P.credits : CFG.START_CREDITS; this.research = P && P.research || 0; this.paid = true;
+    this.jumpCool = null; if (P && P.jc) { const [h, l] = P.jc.split(',').map(Number); this.jumpCool = { until: 0, heatUntil: h, load: l }; }   // a hot drive stays hot through a reload
     try { this.roster = (P && P.crew ? JSON.parse(P.crew) : []).map(c => CrewSim.upgrade(c)); } catch (_) { this.roster = []; }
     try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; }
     try { const K = P && P.contracts ? JSON.parse(P.contracts) : {}; this.contracts = K.list || []; this.rep = K.rep == null ? 1 : K.rep; } catch (_) { this.contracts = []; this.rep = 1; } this._contractDay = null;
@@ -4235,6 +4237,8 @@ class Game {
     this.hud.toast(s.cruiseMode ? (s.inWell ? 'Cruise armed — engages outside the gravity well' : 'Cruise drive on') : 'Cruise drive off');
   }
   // ---- jumping
+  /** The drive's heat: a short hop barely warms it, a jump at the edge of its range needs a long cool-down. */
+  static jumpCooldown(load) { return CFG.JUMP_COOL_MIN + (CFG.JUMP_COOL_MAX - CFG.JUMP_COOL_MIN) * load * load; }
   jumpFuel(dLy) { return dLy * CFG.JUMP_FUEL_PER_LY * this.ship.mass / 30; }
   jumpCheck(star) {
     const s = this.ship, cur = this.world.system.rec;
@@ -4244,14 +4248,16 @@ class Game {
     if (d > s.jumpRange) return 'out of range';
     if (s.inWell || s.parked) return 'leave the gravity well first';
     if (s.fuel < this.jumpFuel(d)) return 'not enough fuel';
-    const jc = this.jumpCool; if (jc && performance.now() < jc.until) return jc.until === Infinity ? 'jump drive cooling down (updating this system)' : `jump drive cooling down (${Math.max(0.1, (jc.until - performance.now()) / 1000).toFixed(1)} s)`;
+    const jc = this.jumpCool;
+    if (jc && jc.until === Infinity) return 'jump drive cooling down (updating this system)';
+    if (jc && this.world.time < jc.heatUntil) return `jump drive cooling down: ${fmtTime(jc.heatUntil - this.world.time)} (last jump used ${Math.round(jc.load * 100)}% of its range)`;
     return true;
   }
   jump(star) {
     const t0 = performance.now();
     Background.flush(this);
     const ok = this.jumpCheck(star); if (ok !== true) { this.hud.toast('Cannot jump: ' + ok); return false; }
-    const s = this.ship, d = Galaxy.dist(star, this.world.system.rec);
+    const s = this.ship, d = Galaxy.dist(star, this.world.system.rec), load = Math.min(1, d / s.jumpRange);
     s.drainFuel(this.jumpFuel(d));
     this.db.capture(this.world, s);
     this.renderer.vec.clear();
@@ -4263,7 +4269,7 @@ class Game {
     if (aim !== S) { const da = V.dist({ x: px, y: py }, aim.pos); if (da < aim.wellR * 1.3) { const k = aim.wellR * 1.3 / (da || 1); px = aim.pos.x + (px - aim.pos.x) * k; py = aim.pos.y + (py - aim.pos.y) * k; } }
     const rr = Math.hypot(px - S.pos.x, py - S.pos.y), vc = Math.sqrt(CFG.G * S.mass / rr), th = Math.atan2(py - S.pos.y, px - S.pos.x);
     s.unpark(); s.pos = { x: px, y: py }; s.vel = { x: S.vel.x - Math.sin(th) * vc, y: S.vel.y + Math.cos(th) * vc }; s.angVel = 0;
-    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity };   // cools down once this system is caught up and saved
+    this.world.add(s); this.crew.board(s); s.cruiseMode = false; this.jumpCool = { t0, until: Infinity, load, heatUntil: this.world.time + Game.jumpCooldown(load) };   // cools down once this system is caught up and saved
     this.target = sys.colonies[0] || null; this.autopilot.set('off'); this.setWarp(0);
     const f = $('#flash'); f.style.transition = 'none'; f.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = ''; f.style.opacity = 0; }));
     this.events.emit('jump', { to: star });
@@ -4376,7 +4382,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
+    this.db.player = { jc: this.jumpCool && this.jumpCool.heatUntil > w.time ? `${Math.floor(this.jumpCool.heatUntil)},${this.jumpCool.load.toFixed(3)}` : '', sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid, premium: c.premium || undefined, offer: c.offer || undefined }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), contracts: JSON.stringify({ rep: this.rep == null ? 1 : +this.rep.toFixed(2), list: this.contracts || [] }), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
