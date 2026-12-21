@@ -2979,7 +2979,11 @@ class Camera {
       else this.rot = tr;   // locked to the direction the character faces
     }
     const k = 1 - Math.exp(-dt * 5), kz = st.name === 'build' && game.buildTouched ? 1 : k;   // build: once you pinch, zoom tracks your fingers exactly
-    this.zoom = Math.exp(lerp(Math.log(this.zoom), Math.log(tz), kz));
+    if (Number.isFinite(tz) && tz > 0) {   // a 0-size window for a frame must not poison the zoom forever (log 0 → NaN)
+      if (!Number.isFinite(this.zoom) || this.zoom <= 0) this.zoom = tz;
+      this.zoom = Math.exp(lerp(Math.log(this.zoom), Math.log(tz), kz));
+    }
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) { cx = this.x; cy = this.y; if (game.buildPan && !Number.isFinite(game.buildPan.x + game.buildPan.y)) game.buildPan = { x: 0, y: 0 }; }
     this.x = cx; this.y = cy;
     this.offY = lerp(this.offY, off, k);
     this.shake = Math.max(0, this.shake - dt * 30);
@@ -3243,6 +3247,7 @@ const Art = {
   },
   /** Cached sprite for this module at roughly `px` screen pixels per cell. */
   sprite(m, interior, px) {
+    if (!Number.isFinite(px)) px = 16;
     const s = m.stats, inside = interior && s.walkable, b = clamp(2 ** Math.ceil(Math.log2(Math.max(8, px))), 8, 512), vi = hash2(m.gx, m.gy, 77) * 3 | 0;
     let variant = '';
     if (inside && s.oreCap) { const n = Math.ceil(m.oreTotal / s.oreCap * 4 - 0.001), main = ['plat', 'ice', 'iron'].reduce((a, q) => m.ore[q] > (m.ore[a] || 0) ? q : a, 'iron'); m._crates = n; m._ore = main; variant = n + main; }
@@ -3402,7 +3407,7 @@ class Renderer {
     this.vec = new VectorLayer($('#vec'));
     this.resize(); addEventListener('resize', () => this.resize());
   }
-  resize() { const W = innerWidth, H = innerHeight; this.px = clamp(Math.round(Math.min(W, H) / 240), 2, 4); for (const c of [this.cv, this.sc]) { c.width = Math.ceil(W / this.px); c.height = Math.ceil(H / this.px); } this.hiMax = Math.min(devicePixelRatio || 1, 2); this.hiScale = Math.min(this.hiScale || this.hiMax, this.hiMax); const dpr = this.hiScale; this.hc.width = Math.ceil(W * dpr); this.hc.height = Math.ceil(H * dpr); this.k = this.hc.width / this.cv.width; }
+  resize() { const W = Math.max(1, innerWidth || 0), H = Math.max(1, innerHeight || 0); /* some phone viewers report 0 while laying out */ this.px = clamp(Math.round(Math.min(W, H) / 240), 2, 4); for (const c of [this.cv, this.sc]) { c.width = Math.ceil(W / this.px); c.height = Math.ceil(H / this.px); } this.hiMax = Math.min(devicePixelRatio || 1, 2); this.hiScale = Math.min(this.hiScale || this.hiMax, this.hiMax); const dpr = this.hiScale; this.hc.width = Math.ceil(W * dpr); this.hc.height = Math.ceil(H * dpr); this.k = this.hc.width / this.cv.width; }
   /** Ship layer resolution follows the framerate: drop a step when it sags, climb back after a steady spell (hysteresis). */
   adapt(fps, dt) {
     this._slow = fps < 48 ? (this._slow || 0) + dt : 0; this._fast = fps > 58 ? (this._fast || 0) + dt : 0;
@@ -3887,9 +3892,10 @@ class HUD {
     const g = this.game, cv = g.renderer.cv, pts = new Map(); let pinch = 0, dragged = false, mid = null;
     const building = () => g.sm.cur.name === 'build';
     // build view: shift the centre by a screen-space drag (client px)
-    const buildPan = (dx, dy) => { const z = g.camera.zoom * CELL, k = cv.width / innerWidth; g.buildPan.x -= dx * k / z; g.buildPan.y -= dy * k / z; g.buildTouched = true; };
+    const buildPan = (dx, dy) => { if (!(g.camera.zoom > 0)) return; const z = g.camera.zoom * CELL, k = cv.width / innerWidth; g.buildPan.x -= dx * k / z; g.buildPan.y -= dy * k / z; g.buildTouched = true; };
     // build view: zoom keeping the grid point under (cx, cy) fixed
     const buildZoomAt = (f, cx, cy) => {
+      if (!(f > 0) || !Number.isFinite(f) || !(g.camera.zoom > 0)) return;   // fingers on one spot, or no view yet
       const nz = clamp(g.buildZoom * f, 0.25, 8), r = nz / g.buildZoom; if (r === 1) return;
       const W = cv.width, H = g.renderer.cv.height, b = g.renderer.toBuf(cx, cy), z = g.camera.zoom * CELL, ox = b.x - W / 2, oy = b.y - H / 2 - g.camera.offY;
       g.buildPan.x += ox / z * (1 - 1 / r); g.buildPan.y += oy / z * (1 - 1 / r);
@@ -3903,7 +3909,7 @@ class HUD {
       if (pts.size === 2) {
         p.x = e.clientX; p.y = e.clientY; const [a, b] = [...pts.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         if (building() && mid) buildPan(m.x - mid.x, m.y - mid.y);   // two fingers drag = pan
-        if (pinch) zoomBy(d / pinch, m.x, m.y); pinch = d; mid = m; dragged = true; return;
+        if (pinch && d > 0) zoomBy(d / pinch, m.x, m.y); pinch = d; mid = m; dragged = true; return;
       }
       const dx = e.clientX - p.x, dy = e.clientY - p.y;
       if (Math.hypot(dx, dy) > 3) dragged = true;
