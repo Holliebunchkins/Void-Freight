@@ -1736,7 +1736,7 @@ const Fleet = {
   /** Where a leg goes. Returns something with pos / vel / alive / name, or null. */
   resolve(g, c, v, to) {
     const w = g.world;
-    if (to === 'player') return g.ship;
+    if (to === 'player') return g.catching ? null : g.ship;   // you weren't here
     if (to === 'base') { const b = c.base && w.free.find(x => x.sid === c.base && x.alive); return b && b !== v ? b : null; }
     if (to === 'fuel') { const b = this.resolve(g, c, v, 'base'); return b && b.fuel >= 1 ? b : this.resolve(g, c, v, 'colony'); }   // base tanks first, else buy at a colony
     if (to === 'colony') {
@@ -1801,15 +1801,16 @@ const Fleet = {
       if (!t) { c.fwhy = leg.to === 'base' ? 'needs a base: pick one in the roster' : 'nowhere to go: no ' + leg.to; this.idle(v); continue; }
       v.gravLock = true;   // arcade transit; real physics again when they are released
       if (leg.do === 'wait' || leg.do === 'follow') c.ledger.days = (c.ledger.days || 0) + dt / 86400;
-      let here = st.here || (!v.sleep && this.arrived(v, t));
-      if (st.here && !v.sleep && V.dist(v.pos, t.pos) - (t.boundR || 0) > 10) here = st.here = false;   // drifted off: fly back
-      if (!here && v.sleep) {   // off-screen: the leg takes time on the clock
+      const sl = v.sleep || g.catching;
+      let here = st.here || (!sl && this.arrived(v, t));
+      if (st.here && !sl && V.dist(v.pos, t.pos) - (t.boundR || 0) > 10) here = st.here = false;   // drifted off: fly back
+      if (!here && sl) {   // off-screen: the leg takes time on the clock
         if (st.eta == null) { st.dist = V.dist(v.pos, t.pos); st.eta = g.world.time + st.dist / (this.SPEED * (Ventures.perk(c, 'fast') ? 2 : 1)) + 30; }
         if (g.world.time >= st.eta) { v.drainFuel(Math.min(v.fuel, (st.dist || 0) * CFG.FLEET_FUEL_PER_KM)); this.jump(g, v, t); here = true; if (c.goal === 'racing' && c.venture) Ventures.earn(c, 60 + (st.dist || 0) * 0.05, 'race purse'); } else { c.fwhy = `en route to ${t.name} · ${fmtTime(st.eta - g.world.time)}`; continue; }
       }
       if (!here && v.fuel < 0.01) { st.tender = g.world.time + CFG.TENDER_TIME; Comms.post(g, who, `${v.name} is dry. Calling a fuel tender from the nearest colony — about ${fmtTime(CFG.TENDER_TIME)}, double the usual price.`, 'crew'); c.fwhy = `${v.name} is out of fuel`; this.idle(v); continue; }
       if (!here) { this.fly(g, v, t, dt); c.fwhy = `${leg.do === 'follow' ? 'catching up with you' : 'flying to ' + t.name} · ${fmtDist(V.dist(v.pos, t.pos))}`; st.eta = null; continue; }
-      if (!v.sleep) { if (leg.do === 'follow' || leg.do === 'givefuel') this.fly(g, v, t, dt); else this.idle(v); }
+      if (!sl) { if (leg.do === 'follow' || leg.do === 'givefuel') this.fly(g, v, t, dt); else this.idle(v); }
       st.eta = null; st.here = true; c.fwhy = A.why ? A.why(c, t) : leg.do;
       if (A.run(g, c, v, t, dt)) { if (st.refuel) st.refuel = false; else st.leg++; st.here = false; }
     }
@@ -1960,11 +1961,12 @@ const Ventures = {
       if (!c.veteran) continue;
       const s = this.st(c), G = GOALS[c.goal], V = VENTURES[c.goal]; c.told = c.told || {};
       // no ship: wait a day, then buy one
-      if (!c.vessel) { if (s.idleSince == null) s.idleSince = g.world.time; if (g.world.time - s.idleSince > this.SHIP_AFTER && c.home === 'ship' && g.world.system.colonies.length) { this.ownShip(g, c); if (c.vessel) s.idleSince = null; } }
+      if (g.catching) { /* local work only */ }
+      else if (!c.vessel) { if (s.idleSince == null) s.idleSince = g.world.time; if (g.world.time - s.idleSince > this.SHIP_AFTER && c.home === 'ship' && g.world.system.colonies.length) { this.ownShip(g, c); if (c.vessel) s.idleSince = null; } }
       else s.idleSince = null;
       const v = c.vessel && hosts.get(c.vessel);
       // the goal pulls: when set to other work, ask (once a game day) to go back to it
-      if (G && v && c.behavior !== G.behavior && c.told.goalAsk !== day) { c.told.goalAsk = day; this.say(g, c, `When you can spare me, I'd like to get back to my goal (${G.name.toLowerCase()}) — just say "${c.name.split(' ')[0]}, ${this.CMD[G.behavior] || G.behavior}".`); }
+      if (G && v && !g.catching && c.behavior !== G.behavior && c.told.goalAsk !== day) { c.told.goalAsk = day; this.say(g, c, `When you can spare me, I'd like to get back to my goal (${G.name.toLowerCase()}) — just say "${c.name.split(' ')[0]}, ${this.CMD[G.behavior] || G.behavior}".`); }
       // tiers: the venture grows by itself
       const nx = V && V.tiers[s.tier];
       if (nx && this.metric(c) >= nx.at && this.fund(c) < (nx.cost || 0)) { if (c.told.tierCash !== day) { c.told.tierCash = day; this.say(g, c, `${this.company(c)} is ready for the next step (${nx.name.toLowerCase()}), but we're saving up: $${Math.floor(this.fund(c)).toLocaleString()} of $${nx.cost.toLocaleString()}.`); } }
@@ -1974,14 +1976,14 @@ const Ventures = {
         else if (c.told.tierWait !== day) { c.told.tierWait = day; this.say(g, c, `Ready to expand ${this.company(c)} (${nx.name.toLowerCase()}), but I need a vessel to do it.`); }
       }
     }
-    for (const c of g.roster) if (c.veteran && c.venture && c.venture.staff) this.ensure(g, c, false);   // replace anyone who left (or was poached)
-    if (g._talentDay !== day) { g._talentDay = day; this.talent(g); }
-    for (const k of g.roster) if (k.offer && g.world.time > k.offer.until) { const co = g.roster.find(x => x.id === k.offer.from); delete k.offer; Comms.post(g, Comms.handle(g, k), `I told ${co ? this.company(co) : 'them'} no. I'm staying with you.`, 'crew'); }
+    if (!g.catching) for (const c of g.roster) if (c.veteran && c.venture && c.venture.staff) this.ensure(g, c, false);   // replace anyone who left (or was poached)
+    if (!g.catching && g._talentDay !== day) { g._talentDay = day; this.talent(g); }
+    if (!g.catching) for (const k of g.roster) if (k.offer && g.world.time > k.offer.until) { const co = g.roster.find(x => x.id === k.offer.from); delete k.offer; Comms.post(g, Comms.handle(g, k), `I told ${co ? this.company(co) : 'them'} no. I'm staying with you.`, 'crew'); }
     // the treasury: staff wages out; the company's own business in; dividends to you when it's flush
     for (const c of g.roster) {
       if (!c.veteran || !c.venture) continue; const s = c.venture, ph1 = dt / 3600, staff = g.roster.filter(k => k.employer === c.id), h = s.hq && g.world.free.find(b => b.sid === s.hq && b.alive);
       const wages = staff.reduce((t, k) => t + CrewSim.wage(k), 0) * ph1;
-      if (wages > 0) { if (this.fund(c) >= wages) { this.spend(c, wages); if (s.broke) { s.broke = false; this.say(g, c, `${this.company(c)} can pay its people again. Back to work, everyone.`); } } else if (!s.broke) { s.broke = true; this.say(g, c, `${this.company(c)} is out of money — my staff are standing by until we earn some. (You can invest from the CREW screen.)`); } }
+      if (wages > 0 && !g.catching) { if (this.fund(c) >= wages) { this.spend(c, wages); if (s.broke) { s.broke = false; this.say(g, c, `${this.company(c)} can pay its people again. Back to work, everyone.`); } } else if (!s.broke) { s.broke = true; this.say(g, c, `${this.company(c)} is out of money — my staff are standing by until we earn some. (You can invest from the CREW screen.)`); } }
       const working = j => staff.filter(k => k.job === j && k.state === 'working').length;
       if (c.goal === 'colony') this.earn(c, working('research') * 15 * ph1, 'research grants');
       if (c.goal === 'shipyard') this.earn(c, staff.filter(k => k.job === 'repair').length * 25 * ph1, 'repair contracts');
@@ -1991,9 +1993,9 @@ const Ventures = {
         if (n) { this.earn(c, n, 'ore sales'); this.say(g, c, `Company freight sold half of ${h.name}'s ore: +$${Math.floor(n)} to the treasury.`); }
       }
       if (h && c.goal === 'fuel-depot' && h.spec.fuelCap > 0 && h.fuel > h.spec.fuelCap * 0.8) { const pick = Market.best(g, { fuel: h.fuel * 0.3 }, h.pos); if (pick) { const n = h.fuel * 0.3; h.drainFuel(n); this.earn(c, Market.sell(pick.col, 'fuel', n, g.world.time), 'fuel sales'); } }
-      if (s.perks && s.perks.dividendH) { const d = Math.min(this.fund(c), s.perks.dividendH * ph1); if (d > 0 && this.spend(c, d)) { g.credits += d; c.ledger.dividends = (c.ledger.dividends || 0) + d; } }
+      if (s.perks && s.perks.dividendH && !g.catching) { const d = Math.min(this.fund(c), s.perks.dividendH * ph1); if (d > 0 && this.spend(c, d)) { g.credits += d; c.ledger.dividends = (c.ledger.dividends || 0) + d; } }
       const dd = Math.floor(g.world.time / 86400);   // daily: a share of everything above the reserve comes to you
-      if (s.payDay !== dd) { s.payDay = dd; const extra = this.fund(c) - this.RESERVE; if (extra > 100) { const d = Math.floor(extra * this.PAYOUT); this.spend(c, d); g.credits += d; c.ledger.dividends = (c.ledger.dividends || 0) + d; this.say(g, c, `Dividend from ${this.company(c)}: $${d.toLocaleString()} to you, partner.`); } }
+      if (s.payDay !== dd && !g.catching) { s.payDay = dd; const extra = this.fund(c) - this.RESERVE; if (extra > 100) { const d = Math.floor(extra * this.PAYOUT); this.spend(c, d); g.credits += d; c.ledger.dividends = (c.ledger.dividends || 0) + d; this.say(g, c, `Dividend from ${this.company(c)}: $${d.toLocaleString()} to you, partner.`); } }
     }
     // passive businesses (older saves) and the shipyard's mechanics
     const ph = dt / 3600;
@@ -2001,7 +2003,8 @@ const Ventures = {
       if (!c.veteran || !c.venture) continue; const P = c.venture.perks || {}, h = c.venture.hq && g.world.free.find(b => b.sid === c.venture.hq && b.alive);
       if (P.fuelH && h) h.addFuel(P.fuelH * ph);
       if (P.oreH && h) { h.addOre('iron', P.oreH * ph * 0.7); h.addOre('ice', P.oreH * ph * 0.3); }
-      if (P.researchH) g.research += P.researchH * ph;
+      if (P.researchH && !g.catching) g.research += P.researchH * ph;
+      if (g.catching) continue;
 
       if (P.buildDisc && h && V.dist(h.pos, g.ship.pos) < CFG.BUILD_RANGE) { const mech = g.roster.filter(k => k.employer === c.id && k.home === h.sid && k.job === 'repair'); let left = mech.reduce((t, k) => t + 30 * (0.6 + 0.2 * CrewSim.lvl(k, 'repair')), 0) * ph; for (const m of g.ship.list) { const n = Math.min(left, m.stats.hp - m.hp); if (n > 0) { m.hp += n; left -= n; } if (left <= 0) break; } }   // alongside the yard: its mechanics fix your ship, free
       if (P.fieldRepair && c.behavior === 'escort') { const v = hosts.get(c.vessel); if (v && V.dist(v.pos, g.ship.pos) < 5) { let left = P.fieldRepair * ph; for (const m of g.ship.list) { const n = Math.min(left, m.stats.hp - m.hp); if (n > 0) { m.hp += n; left -= n; } if (left <= 0) break; } } }
@@ -2139,7 +2142,7 @@ const Contracts = {
   },
   tick(g, dt) {
     const t = g.world.time, day = Math.floor(t / 86400);
-    if (g._contractDay !== day) { g._contractDay = day; this.post(g); }
+    if (g._contractDay !== day && !g.catching) { g._contractDay = day; this.post(g); }
     for (const x of this.here(g)) {
       if (x.state === 'open') { this.companyBids(g, x); if (t >= x.posted + this.BID_WINDOW) this.award(g, x); continue; }
       if (x.state !== 'awarded') continue;
@@ -2151,6 +2154,55 @@ const Contracts = {
       }
     }
     if (this.list(g).length > 40) g.contracts = this.list(g).filter(x => x.state === 'open' || x.state === 'awarded' || t - x.deadline < 3 * 86400);
+  },
+};
+/* ===== 10c4. CATCH-UP ===============================================
+   A system only runs while you are in it. When you come back, the time you
+   were away is run here in big steps: your crew work their structures,
+   captains fly their legs (on the clock), companies sell, grow and fill
+   contracts. Then "while you were away" tells you what happened.
+   Global things (wages, dividends, offers) already ran everywhere. */
+const Catchup = {
+  MAX_STEPS: 400,
+  run(g) {
+    const w = g.world, from = w.catchFrom, to = w.time; w.catchFrom = null;
+    if (from == null || to - from < 60 || !g.ship) return null;
+    const gap = to - from, step = Math.max(300, gap / this.MAX_STEPS), toast = g.hud.toast, save = g.save, notes = [];
+    g.catching = true; g.catchLog = []; g.hud.toast = m => notes.push(m); g.save = () => '';
+    const credits = g.credits, research = g.research, pre = this.snap(g);
+    try {
+      for (let t = from + step; t < to + step / 2; t += step) {
+        const ride = w.free.filter(b => b instanceof Assembly && b !== g.ship && !b.parked).map(b => { const par = w.dominant(b.pos); return [b, par, b.pos.x - par.pos.x, b.pos.y - par.pos.y, b.vel.x - par.vel.x, b.vel.y - par.vel.y]; });
+        w.time = Math.min(t, to); w.system.update(w.time); w.updateFields();
+        for (const [b, par, x, y, vx, vy] of ride) { b.pos = { x: par.pos.x + x, y: par.pos.y + y }; b.vel = { x: par.vel.x + vx, y: par.vel.y + vy }; if (b.sleep) { b.sleep.par = par; b.sleep.x = x; b.sleep.y = y; b.sleep.vx = vx; b.sleep.vy = vy; b.sleep.orb = null; } }   // structures ride along with their planet
+        CrewSim.tick(g); Fleet.tick(g, step); Ventures.tick(g, step); Contracts.tick(g, step);
+      }
+    } finally {
+      w.time = to; w.system.update(to); w.updateFields(); g.catching = false; g.hud.toast = toast; g.save = save; g.credits = Math.max(g.credits, 0);
+    }
+    // captains who are parked at something: put them beside it as it is now
+    const hosts = CrewSim.hosts(g);
+    for (const c of g.roster) { const v = c.veteran && c.vessel && hosts.get(c.vessel), st = c.fs; if (!v || !st || !st.here) continue; const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, leg = st.refuel ? { to: 'fuel' } : B.legs[st.leg % B.legs.length], t = Fleet.resolve(g, c, v, leg.to); if (t) Fleet.jump(g, v, t); }
+    const post = this.snap(g), lines = [];
+    for (const [k, b] of post.co) { const a = pre.co.get(k); if (!a) continue; const d = Math.round(b.fund - a.fund); if (d || b.tier !== a.tier) lines.push(`${k}: treasury ${d >= 0 ? '+' : '−'}$${Math.abs(d).toLocaleString()}${b.tier !== a.tier ? ', grew ' + (b.tier - a.tier) + ' tier' + (b.tier - a.tier > 1 ? 's' : '') : ''}`); }
+    if (post.ore - pre.ore > 0.5) lines.push(`your structures here mined ${(post.ore - pre.ore).toFixed(0)} t`);
+    if (post.fuel - pre.fuel > 0.5) lines.push(`+${(post.fuel - pre.fuel).toFixed(0)} fuel in tanks here`);
+    if (g.research - research > 0.5) lines.push(`+${(g.research - research).toFixed(0)} research`);
+    if (g.credits !== credits) lines.push(`your credits ${g.credits > credits ? '+' : '−'}$${Math.abs(Math.round(g.credits - credits)).toLocaleString()}`);
+    const n = g.catchLog.length + notes.length, name = (w.system.star && w.system.star.name) || w.system.key;
+    const rep = { gap, name, lines, events: n, notes };
+    if (n || lines.length) {
+      for (const m of notes) Comms.post(g, 'COMMS', m, 'sys');
+      Comms.post(g, 'COMMS', `◆ While you were away from ${name} (${fmtTime(gap)}): ${lines.length ? lines.join(' · ') : 'quiet'}${n ? ` — ${n} message${n > 1 ? 's' : ''} in the log` : ''}.`, 'sys');
+      toast.call(g.hud, `◆ While you were away (${fmtTime(gap)}): ${lines.length ? lines.slice(0, 2).join(' · ') : n + ' messages'} — see comms`);
+    }
+    g.catchLog = null; g.lastCatchup = rep; return rep;
+  },
+  snap(g) {
+    const co = new Map(); let ore = 0, fuel = 0;
+    for (const c of g.roster) if (c.veteran && c.venture) co.set(Ventures.company(c), { fund: Ventures.fund(c), tier: Ventures.st(c).tier || 0 });
+    for (const b of g.world.free) if (b instanceof Assembly && b.alive && b !== g.ship && b.claimed) { ore += b.oreTotal || 0; fuel += b.fuel || 0; }
+    return { co, ore, fuel };
   },
 };
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
@@ -2206,6 +2258,7 @@ const Comms = {
   /** How someone signs on comms: first name, plus their ID when someone else shares it. */
   handle(g, c) { const f = c.name.split(' ')[0]; return [...g.roster, ...(g.rescued || [])].some(k => k !== c && k.name.split(' ')[0] === f) && c.uid ? f + ' #' + c.uid : f; },
   post(g, from, text, kind) {
+    if (g.catching) g.catchLog.push({ from, text });
     g.comms.push({ t: Math.floor(g.world.time), from, text, kind }); if (g.comms.length > this.MAX_LOG) g.comms.shift();
     if (kind !== 'me' && $('#commsm').hidden) g.unread = (g.unread || 0) + 1;
     if ($('#commsm') && !$('#commsm').hidden) g.hud.renderCommsLog();
@@ -2493,12 +2546,14 @@ class GalaxyDB {
     for (const f of sys.fields) for (const r of f.rocks) { if (!r.alive) n.deltas.set(r.path, { gone: 1 }); else if (r.oreLeft < r.maxOre) n.deltas.set(r.path, { ore: +r.oreLeft.toFixed(2) }); }
     for (const p of sys.gonePaths || []) n.deltas.set(p, { gone: 1 });
     for (const c of sys.colonies) { n.colonies.set(c.path, c.progress); const gl = Market.glut(c, world.time); (n.gluts || (n.gluts = new Map())).set(c.path, ['iron', 'ice', 'plat', 'fuel'].map(k => +gl[k].toFixed(1)).join(',') + ',' + Math.floor(world.time)); }
+    n.left = world.time;
     for (const b of world.free) if (b instanceof Assembly && b !== exclude && b.alive && b.list.length) n.objects.push({ ...GalaxyDB.relState(b, world), mods: b.serialize(), c: b.claimed ? 1 : 0, n: b.claimed ? b.name : '', id: b.sid || '', sv: b.survivors || 0, w: b.workT == null ? '' : +b.workT.toFixed(1), t: +(b.sleep ? b.lastT : world.time).toFixed(1) });
     this.time = world.time;
   }
   apply(world) {
     const sys = world.system, n = this.systems.get(sys.key);
     sys.gonePaths = new Set();
+    if (n && n.left != null && world.time - n.left > 60) world.catchFrom = n.left;   // time passed here while you were away: Catchup runs it
     if (!n || !n.wk) { const m = this.node(sys.key); m.wk = 1; Wrecks.seed(world, this); if (!n) return; }
     for (const [p, d] of n.deltas) {
       const b = sys.find(p); if (!b) continue;
@@ -2523,7 +2578,7 @@ class GalaxyDB {
       for (const [p, d] of n.deltas) parts.push(`<D p="${esc(p)}"${Object.entries(d).map(([k, v]) => ` ${k}="${v}"`).join('')}/>`);
       for (const [p, xp] of n.colonies) parts.push(`<C p="${esc(p)}" xp="${+(+xp).toFixed(1)}"${n.gluts && n.gluts.get(p) ? ` g="${n.gluts.get(p)}"` : ''}/>`);
       for (const o of n.objects) parts.push(`<O rel="${esc(o.rel)}" x="${o.x}" y="${o.y}" vx="${o.vx}" vy="${o.vy}" a="${+o.a.toFixed(4)}" park="${o.park}"${o.c ? ` c="1" n="${esc(o.n)}"` : ''}${o.id ? ` id="${esc(o.id)}"` : ''}${o.sv ? ` sv="${o.sv}"` : ''}${o.w !== '' && o.w != null ? ` w="${o.w}"` : ''} t="${o.t || 0}">${esc(o.mods)}</O>`);
-      q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1"${n.wk ? ' wk="1"' : ''}>${parts.join('')}</S>`);
+      q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1"${n.wk ? ' wk="1"' : ''}${n.left != null ? ` left="${Math.floor(n.left)}"` : ''}>${parts.join('')}</S>`);
     }
     const P = this.player;
     const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms><Rescued>${esc(P.rescued || '[]')}</Rescued><Contracts>${esc(P.contracts || '{}')}</Contracts></Player>` : '';
@@ -2535,7 +2590,7 @@ class GalaxyDB {
     const db = new GalaxyDB(+G.getAttribute('seed')); db.time = +G.getAttribute('t') || 0;
     const kids = (el, tag) => [...el.children].filter(c => c.nodeName === tag);
     for (const Q of kids(G, 'Q')) for (const S of kids(Q, 'S')) {
-      const n = db.node(`Q${Q.getAttribute('n')}/${S.getAttribute('id')}`); n.wk = +S.getAttribute('wk') || 0;
+      const n = db.node(`Q${Q.getAttribute('n')}/${S.getAttribute('id')}`); n.wk = +S.getAttribute('wk') || 0; if (S.getAttribute('left')) n.left = +S.getAttribute('left');
       for (const D of kids(S, 'D')) { const d = {}; for (const at of D.attributes) if (at.name !== 'p') d[at.name] = +at.value; n.deltas.set(D.getAttribute('p'), d); }
       for (const C of kids(S, 'C')) { n.colonies.set(C.getAttribute('p'), +C.getAttribute('xp')); if (C.getAttribute('g')) (n.gluts || (n.gluts = new Map())).set(C.getAttribute('p'), C.getAttribute('g')); }
       for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', sv: +O.getAttribute('sv') || 0, w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
@@ -4219,6 +4274,7 @@ class Game {
     if (this.sm.cur.paused) return;
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
+    if (this.world.catchFrom != null) Catchup.run(this);
     CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Ventures.tick(this, dt); Contracts.tick(this, dt); Comms.after(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
@@ -4267,7 +4323,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Market, Contracts, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture, Catchup };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
