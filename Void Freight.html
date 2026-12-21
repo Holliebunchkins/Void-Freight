@@ -1487,14 +1487,14 @@ const defJob = j => (JOBS[j.key] = j), defRole = r => (ROLES[r.key] = r);
 const hasPart = (a, key) => a.list.some(m => m.stats.key === key);
 const perHour = (rate, dt, eff) => rate / 3600 * dt * eff;
 defJob({ key: 'idle', name: 'Stand by', verb: 'standing by', run: () => 'standing by' });
-defJob({ key: 'mine', name: 'Mine ore', verb: 'mining', run(a, c, dt, g, eff) {
+defJob({ key: 'mine', name: 'Mine ore', verb: 'mining', complexity: 1.0, run(a, c, dt, g, eff) {
   if (!hasPart(a, 'laser')) return 'needs a Mining Laser aboard';
   let d = Infinity; for (const b of g.world.system.bodies) if (!(b instanceof Star)) d = Math.min(d, V.dist(a.pos, b.pos) - b.radius);
   if (d > 200) return 'nothing to mine within 200 km';
   const room = a.spec.oreCap - a.oreTotal; if (room <= 0.001) return 'cargo hold full';
   const t = Math.min(room, perHour(5, dt, eff)); a.addOre('iron', t * 0.7); a.addOre('ice', t * 0.25); a.addOre('plat', t * 0.05); return '';
 } });
-defJob({ key: 'refine', name: 'Refine fuel', verb: 'refining', run(a, c, dt, g, eff) {
+defJob({ key: 'refine', name: 'Refine fuel', verb: 'refining', complexity: 1.5, run(a, c, dt, g, eff) {
   if (!hasPart(a, 'refinery')) return 'needs a Refinery aboard';
   const ore = a.oreTotal; if (ore < 0.001) return 'no ore to refine';
   const room = a.spec.fuelCap - a.fuel; if (room < 0.01) return 'fuel tanks full';
@@ -1502,12 +1502,12 @@ defJob({ key: 'refine', name: 'Refine fuel', verb: 'refining', run(a, c, dt, g, 
   for (const m of a.storage) for (const k in m.ore) m.ore[k] -= m.ore[k] * f;
   a.addFuel(t * 20); return '';
 } });
-defJob({ key: 'repair', name: 'Repair hull', verb: 'repairing', run(a, c, dt, g, eff) {
+defJob({ key: 'repair', name: 'Repair hull', verb: 'repairing', complexity: 1.25, run(a, c, dt, g, eff) {
   let heal = perHour(30, dt, eff); const hurt = a.list.filter(m => m.hp < m.stats.hp);
   if (!hurt.length) return 'nothing to repair';
   for (const m of hurt) { const h = Math.min(heal, m.stats.hp - m.hp); m.hp += h; heal -= h; if (heal <= 0) break; } return '';
 } });
-defJob({ key: 'research', name: 'Research', verb: 'researching', run(a, c, dt, g, eff) {
+defJob({ key: 'research', name: 'Research', verb: 'researching', complexity: 2.0, run(a, c, dt, g, eff) {
   if (!hasPart(a, 'lab')) return 'needs a Research Lab aboard';
   g.research += perHour(6, dt, eff); return '';
 } });
@@ -1563,8 +1563,8 @@ const CrewSim = {
       });
     }
   },
-  /** Hours of real work to go from level n to n+1 (0→1: 6 h … 4→5: 30 h). */
-  xpNeed(c, job) { return 6 * (this.lvl(c, job) + 1); },
+  /** Hours of work from level n to n+1: 6 h, doubling each level (6, 12, 24, 48, 96), times the job's complexity (mining 1×, research 2×…). */
+  xpNeed(c, job) { return 6 * Math.pow(2, this.lvl(c, job)) * ((JOBS[job] && JOBS[job].complexity) || 1); },
   /** Crew learn by doing: working a job builds that skill (max level 5). A job they never did starts a new skill at 0. */
   learn(g, c, job, dt) {
     if (c.skills[job] == null) { c.skills[job] = 0; c.xp[job] = 0; g.hud.toast(`${c.name} is learning a new skill: ${JOBS[job].name}`); }
