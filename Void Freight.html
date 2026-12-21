@@ -2793,12 +2793,24 @@ class Autopilot {
         extra = Math.hypot(tp.x - gx, tp.y - gy); gvx = P.vel.x; gvy = P.vel.y; gStop = 0; this.detour = true; break;
       }
     }
+    if (!this.detour) {   // climbing out of the body we're over: move in ITS frame near the ground, blend into the target's motion higher up
+      const D = world.dominant(ship.pos);
+      if (D && !(D instanceof Star) && V.dist(tp, D.pos) > D.radius + 5) {
+        const alt = V.dist(ship.pos, D.pos) - D.radius, w = clamp((alt - 20) / 200, 0, 1);
+        gvx = D.vel.x + (gvx - D.vel.x) * w; gvy = D.vel.y + (gvy - D.vel.y) * w;
+      }
+    }
     const rx = gx - sx, ry = gy - sy, d = Math.hypot(rx, ry) || 1e-9, axis = ship.activeAxis();
     const a = Math.max(1e-6, axis.thrust * 1e-3 / ship.mass * (ship.gravLock ? 0.6 : 0.4));
     const closing = Math.max(0, ((ship.vel.x - gvx) * rx + (ship.vel.y - gvy) * ry) / (Math.hypot(rx, ry) || 1));
     const cap = Math.max(closing, ship.gravLock ? Math.max(1, ship.deltaV * 0.45) : ship.cruiseMode && !ship.inWell ? Math.max(1, ship.deltaV * 0.45) : clamp(ship.deltaV * 0.4, 0.15, 4));   // no gravity to fight: spend half the Δv on speed   // keep fuel to brake, but never brake early
     const vmax = Math.min(cap, Math.sqrt(2 * a * Math.max(0, d + extra - gStop)));
     const dv = { x: gvx + rx / d * vmax, y: gvy + ry / d * vmax };
+    const D = world.dominant(ship.pos);
+    if (D && !(D instanceof Star) && V.dist(tp, D.pos) > D.radius + 5) {   // leaving this body: never plan a path into it — keep climbing until 50 km up
+      const r = V.dist(ship.pos, D.pos) || 1, ux = (sx - D.pos.x) / r, uy = (sy - D.pos.y) / r, vr = (dv.x - D.vel.x) * ux + (dv.y - D.vel.y) * uy;
+      if (r - D.radius < 50 && vr < 0.1) { dv.x += ux * (0.1 - vr); dv.y += uy * (0.1 - vr); }
+    }
     const near = world.nearestSurface(ship.pos, ship);
     if (!allowLow && near.body instanceof Planet && near.d < 30) { const P = near.body, k = (30 - near.d) * 0.05 / V.dist(ship.pos, P.pos); dv.x += (sx - P.pos.x) * k; dv.y += (sy - P.pos.y) * k; }
     return dv;
@@ -2839,7 +2851,18 @@ class Autopilot {
     }
     return this.full(ship, world, target, dt);
   }
+  /** Near the ground and heading somewhere else: climb straight up first (gravity fully countered), never skid along the surface. */
+  takeoff(ship, world, target, dt) {
+    let P = null, alt = Infinity;
+    for (const b of world.system.bodies) { if (b instanceof Star) continue; const d = V.dist(ship.pos, b.pos) - b.radius; if (d < alt) { alt = d; P = b; } }
+    const clear = 2 + ship.spec.boundR * 3;
+    if (!P || alt > clear || target === P || V.dist(ship.pos, target.pos) < clear * 2) return null;   // up high already, landing on this body, or a short hop
+    const r = V.dist(ship.pos, P.pos) || 1, up = { x: (ship.pos.x - P.pos.x) / r, y: (ship.pos.y - P.pos.y) / r }, vClimb = clamp(0.04 + Math.max(0, alt) * 0.08, 0.04, 0.35);
+    this.fine = false; this.phase = `takeoff · climbing to ${clear.toFixed(1)} km`;
+    return this.steer(ship, world, { x: P.vel.x + up.x * vClimb, y: P.vel.y + up.y * vClimb }, dt, null);
+  }
   full(ship, world, target, dt) {
+    const lift = this.takeoff(ship, world, target, dt); if (lift) return lift;
     const cruiseStop = this.manageCruise(ship, world, target);
     if (!cruiseStop) {   // same planet as the target? fly orbits, not straight lines
       const B = target.isPad ? target.planet : target instanceof Asteroid ? target.orbit.parent : null;
@@ -2853,7 +2876,14 @@ class Autopilot {
     this.fine = d < stopD + 2;
     const dv = this.approachVel(ship, world, target.pos, target.vel, stopD, target instanceof Planet);
     this.phase = cruiseStop ? 'cruise drive' : d < stopD + 0.05 ? 'holding' : (this.detour ? 'detour' : 'approach');
-    return this.steer(ship, world, dv, dt, target.pos);
+    return this.steer(ship, world, dv, dt, this.suborbital(ship, world) ? null : target.pos);   // not orbiting: hold the ship up against the full pull, not just the difference
+  }
+  /** Too slow to orbit the body we're over (e.g. just lifted off)? Then gravity is not "shared" with the target. */
+  suborbital(ship, world) {
+    if (ship.gravLock) return false;
+    const D = world.dominant(ship.pos); if (!D || D instanceof Star || !D.mass) return false;
+    const rx = ship.pos.x - D.pos.x, ry = ship.pos.y - D.pos.y, r = Math.hypot(rx, ry) || 1, vx = ship.vel.x - D.vel.x, vy = ship.vel.y - D.vel.y;
+    return Math.abs(vx * ry - vy * rx) / r < 0.7 * Math.sqrt(CFG.G * D.mass / r);
   }
   /**
    * Orbit-following: hold a circular orbit around B at the target's radius, and catch up
