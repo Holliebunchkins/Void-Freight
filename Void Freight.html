@@ -1576,6 +1576,8 @@ const CrewSim = {
       const slots = {}, seat = new Map(), free = [];
       for (const m of a.list) if (m.stats.tend) { slots[m.stats.tend] = (slots[m.stats.tend] || 0) + (m.stats.slots || 1); for (let q = 0; q < (m.stats.slots || 1); q++) free.push(m); }
       crew.forEach((c, k) => { if (k < berths && tendParts(c.job).length) { const i = free.findIndex(m => m.stats.tend === c.job); seat.set(c, i < 0 ? null : free.splice(i, 1)[0]); } });
+      const beds = []; for (const m of a.list) for (let q = 0; q < (m.stats.berths || 0); q++) beds.push(m);
+      a.seats = seat; a.bunkOf = new Map(crew.slice(0, berths).map((c, k) => [c.id, beds[k]]));   // walkers aboard read these
       const tuned = new Map();
       for (let i = 0; i < n; i++) crew.forEach((c, k) => {
         const job = JOBS[c.job] || JOBS.idle, parts = tendParts(job.key), pn = parts.map(p => p.name).join(' or ');
@@ -1896,6 +1898,94 @@ const Comms = {
     const where = [...CrewSim.hosts(g)].map(([sid, a]) => sid === 'ship' ? 'my ship' : a.name);
     return { who, what, where };
   },
+};
+
+/* ===== 10e. ABOARD ===================================================
+   Crew walking the decks. Purely visual + social: the work itself is
+   CrewSim's. Only simulated while the player walks that structure, so
+   piloting costs nothing; on boarding they appear where they'd be. */
+const Aboard = {
+  SPEED: 1.5,
+  LOOK: { miner: '#ff9a3c', refiner: '#ff4d5e', engineer: '#ffd23c', scientist: '#3ff0ff', mechanic: '#5dff8a', navigator: '#b38cff' },
+  SKIN: ['#f1c9a5', '#d9a77c', '#c99a72', '#a8764f', '#7d5236', '#563623'],
+  HAIR: ['#1a120c', '#3a2416', '#6b4423', '#b88a4a', '#d8d0c4', '#7a1f3d', '#24415f'],
+  look(c) {
+    const h = hashString(c.id || c.name);
+    return { trim: c.veteran ? '#ffd700' : this.LOOK[c.role] || '#ff3fb4', skin: this.SKIN[h % this.SKIN.length], hair: this.HAIR[(h >>> 8) % this.HAIR.length], jacket: ['#3a3742', '#16151b'] };
+  },
+  sid(g, a) { return a === g.ship ? 'ship' : a.sid; },
+  crewOn(g, a) { const id = this.sid(g, a); return id ? g.roster.filter(c => c.home === id && !c.vessel) : []; },
+  cells(a) { return a.list.filter(m => m.stats.walkable); },
+  /** Where this crew member wants to be right now, and how they'll stand there. */
+  goal(g, a, c, w) {
+    const seat = a.seats && a.seats.get(c), bunk = a.bunkOf && a.bunkOf.get(c.id), jit = (hashString(c.id) % 5 - 2) * 0.1, cells = this.cells(a);
+    const any = () => { const m = cells[Math.random() * cells.length | 0]; return m && { x: m.gx + (Math.random() - 0.5) * 0.3, y: m.gy + (Math.random() - 0.5) * 0.3 }; };
+    if (c.state === 'working' && seat && seat.alive !== false && a.list.includes(seat)) {
+      if (seat.stats.walkable) return { x: seat.gx + jit * 2, y: seat.gy + 0.1, pose: 'work', look: -Math.PI / 2, stay: 8 };
+      let best = null; for (const d of [...DIR4, { x: 1, y: 1 }, { x: -1, y: 1 }, { x: 1, y: -1 }, { x: -1, y: -1 }]) { const n = a.at(seat.gx + d.x, seat.gy + d.y); if (n && n.stats.walkable && (!best || Math.hypot(d.x, d.y) < best.d)) best = { n, d: Math.hypot(d.x, d.y), dx: d.x, dy: d.y }; }
+      if (best) return { x: best.n.gx - best.dx * 0.25 + (best.dy ? jit : 0), y: best.n.gy - best.dy * 0.25 + (best.dx ? jit : 0), pose: 'work', look: Math.atan2(-best.dy, -best.dx), stay: 8 };
+    }
+    if (c.state === 'working') { const p = any(); return p && { ...p, pose: 'work', look: Math.random() * TAU, stay: 4 + Math.random() * 5 }; }   // repairs etc: walk the decks
+    if (bunk && a.list.includes(bunk) && (w.slept || 0) < 1 && Math.random() < 0.55) { const k = [...a.bunkOf.values()].slice(0, [...a.bunkOf.keys()].indexOf(c.id)).filter(b => b === bunk).length; return { x: bunk.gx + (k ? 0.22 : -0.22), y: bunk.gy, pose: 'sleep', look: -Math.PI / 2, stay: 25 + Math.random() * 30 }; }
+    const p = any(); return p && { ...p, pose: 'stand', look: Math.random() * TAU, stay: 5 + Math.random() * 10 };
+  },
+  /** Breadth-first path over walkable cells (doors count: they open for whoever walks up). */
+  path(a, fx, fy, tx, ty) {
+    const k = (x, y) => x + ',' + y, sx = Math.round(fx), sy = Math.round(fy), ex = Math.round(tx), ey = Math.round(ty);
+    if (!a.walkable(ex, ey)) return null;
+    const prev = new Map([[k(sx, sy), null]]), q = [[sx, sy]];
+    while (q.length) {
+      const [x, y] = q.shift(); if (x === ex && y === ey) break;
+      for (const d of DIR4) { const nx = x + d.x, ny = y + d.y, nk = k(nx, ny); if (prev.has(nk) || !a.walkable(nx, ny)) continue; prev.set(nk, [x, y]); q.push([nx, ny]); }
+    }
+    if (!prev.has(k(ex, ey))) return null;
+    const out = []; for (let p = [ex, ey]; p && !(p[0] === sx && p[1] === sy); p = prev.get(k(p[0], p[1]))) out.unshift({ x: p[0], y: p[1] });
+    if (out.length) out.pop();
+    out.push({ x: tx, y: ty }); return out;
+  },
+  /** Start everyone at their spot: they've been busy while you weren't looking. */
+  reset(a) { if (a) a.npcs = null; },
+  step(g, a, dt) {
+    if (!a || !a.list.length) return;
+    const crew = this.crewOn(g, a), ids = new Set(crew.map(c => c.id)), fresh = !a.npcs;
+    if (!a.npcs) a.npcs = new Map();
+    for (const id of [...a.npcs.keys()]) if (!ids.has(id)) a.npcs.delete(id);
+    for (const c of crew) {
+      let w = a.npcs.get(c.id);
+      if (!w) {
+        w = { c, x: 0, y: 0, face: -Math.PI / 2, walk: 0, path: [], goal: null, wait: 0, pose: 'stand', look: this.look(c), why: null };
+        const gl = this.goal(g, a, c, w), cells = this.cells(a), m = cells[hashString(c.id) % Math.max(1, cells.length)];
+        if (fresh && gl) { w.x = gl.x; w.y = gl.y; w.goal = gl; w.face = gl.look; w.pose = gl.pose; w.wait = Math.random() * gl.stay; }
+        else if (m) { w.x = m.gx; w.y = m.gy; }
+        w.why = c.why; a.npcs.set(c.id, w);
+      }
+      w.c = c;
+      if (!a.walkable(w.x, w.y)) { const m = this.cells(a)[0]; if (!m) continue; w.x = m.gx; w.y = m.gy; w.path = []; }
+      if (c.why !== w.why) { w.why = c.why; w.wait = 0; w.path = []; w.goal = null; }   // new orders: head off now
+      if (w.path.length) {
+        const p = w.path[0], dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy), pl = g.crew.host === a ? Math.hypot(g.crew.x - (w.x + dx / (d || 1) * 0.3), g.crew.y - (w.y + dy / (d || 1) * 0.3)) : 9;
+        if (pl < 0.35) { w.walk = 0; w.block = (w.block || 0) + dt; if (w.block > 3) { w.path = []; w.wait = 0; w.block = 0; } continue; }   // you're in the way: wait, then go round
+        w.block = 0;
+        const st = Math.min(d, this.SPEED * dt);
+        if (d > 1e-4) { w.face = Math.atan2(dy, dx); w.x += dx / d * st; w.y += dy / d * st; w.walk += dt * 6; }
+        if (d - st < 0.02) { w.path.shift(); if (!w.path.length) { w.walk = 0; if (w.goal) { w.pose = w.goal.pose; w.face = w.goal.look; if (w.pose === 'sleep') w.slept = (w.slept || 0) + 1; else w.slept = 0; } } }
+        continue;
+      }
+      w.wait -= dt;
+      if (w.wait > 0) continue;
+      const gl = this.goal(g, a, c, w); if (!gl) continue;
+      const pth = this.path(a, w.x, w.y, gl.x, gl.y);
+      w.goal = gl; w.wait = gl.stay;
+      if (pth && Math.hypot(gl.x - w.x, gl.y - w.y) > 0.05) { w.path = pth; w.pose = 'walk'; } else { w.pose = gl.pose; w.face = gl.look; }
+    }
+  },
+  /** The closest crew member within reach of the player. */
+  near(g, r = 0.9) {
+    const a = g.crew.host; if (!a || !a.npcs) return null;
+    let best = null; for (const w of a.npcs.values()) { const d = Math.hypot(w.x - g.crew.x, w.y - g.crew.y); if (d < r && (!best || d < best.d)) best = { w, d }; }
+    return best && best.w;
+  },
+  talk(g, w) { g.hud.showComms(true); const i = $('#cin'); if (i) { i.value = w.c.name.split(' ')[0] + ', '; if (!g.touch) i.focus(); } },
 };
 
 /* ===== 11. DATABASE (tree, deltas only) ==============================
@@ -2740,7 +2830,8 @@ class Renderer {
   drawShip(c, a, v, cam, game, k) {
     if (!a.list.length) return;   // empty pad: nothing to draw yet
     const o = Light.sun(game.world, a), px = 16 * U * cam.zoom * k, crewHere = game.crew.host === a && a.list.length > 0 && a.walkable(game.crew.x, game.crew.y), local = () => { c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U); };
-    Light.update(a, crewHere ? [{ x: game.crew.x, y: game.crew.y }] : [], v.dt);
+    const mates = v.interior && !v.build && crewHere && game.sm.cur.name === 'walk' && a.npcs ? [...a.npcs.values()] : [];
+    Light.update(a, crewHere ? [{ x: game.crew.x, y: game.crew.y }, ...mates] : [], v.dt);
     const sl = V.rot(o.d.x, o.d.y, -a.angle);
     c.save(); local();
     const g = c.createLinearGradient(sl.x * 8, sl.y * 8, -sl.x * 8, -sl.y * 8);
@@ -2768,6 +2859,7 @@ class Renderer {
     }
     if (v.interior) this.drawWalls(c, a);
     c.restore();
+    for (const w of mates) this.drawCrew(c, { host: a, x: w.x, y: w.y, face: w.face, walk: w.walk }, cam, w.look, w.pose);
     if (v.interior && crewHere) this.drawCrew(c, game.crew, cam);
     c.save(); local();
     if (v.interior) {
@@ -2813,21 +2905,25 @@ class Renderer {
       }
     }
   }
-  drawCrew(c, crew, cam) {
+  drawCrew(c, crew, cam, look, pose) {
     const a = crew.host; if (!a) return;
+    const L = look || { trim: '#ff3fb4', skin: '#c99a72', hair: '#5a3a26', jacket: ['#3a3742', '#16151b'] }, t = performance.now() / 1000;
     c.save(); c.translate(a.pos.x - cam.x, a.pos.y - cam.y); c.rotate(a.angle); c.scale(U, U); c.translate((crew.x - a.com.x) * 16, (crew.y - a.com.y) * 16); c.rotate(crew.face + Math.PI / 2);
     const sh = c.createRadialGradient(0.8, 1, 0.5, 0.8, 1, 5); sh.addColorStop(0, 'rgba(0,0,0,.5)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = sh; c.beginPath(); c.ellipse(0.8, 1, 5, 3.6, 0, 0, TAU); c.fill();
-    const sw = Math.sin(crew.walk) * 2.2;
+    let sw = Math.sin(crew.walk) * 2.2, arm = 0;
+    if (pose === 'work') arm = Math.sin(t * 5 + crew.x * 7) * 0.9;   // busy hands at the console
+    if (pose === 'sleep') { c.globalAlpha = 0.85; sw = 0; }
     for (const [x, d] of [[-1.7, 1], [1.7, -1]]) { c.fillStyle = '#15171b'; Art.rr(c, x - 1.1, -0.2 + sw * d, 2.2, 3.4, 0.8); c.fill(); c.fillStyle = '#2d2a26'; Art.rr(c, x - 1, 2 + sw * d, 2, 1.4, 0.5); c.fill(); }
     c.fillStyle = '#26292e'; Art.rr(c, -2.6, 1.2, 5.2, 2.4, 1); c.fill();   // backpack
     c.fillStyle = '#3ff0ff'; c.fillRect(-1.6, 2.4, 3.2, 0.4);
     const j = c.createLinearGradient(-4, -2, 4, 2); j.addColorStop(0, '#3a3742'); j.addColorStop(1, '#16151b');
     c.fillStyle = '#0c0d0e'; Art.rr(c, -4.3, -2.1, 8.6, 4.3, 1.8); c.fill(); c.fillStyle = j; Art.rr(c, -4, -1.8, 8, 3.7, 1.6); c.fill();
-    c.fillStyle = '#ff3fb4'; c.fillRect(-3.6, -0.3, 0.6, 1.4); c.fillRect(3, -0.3, 0.6, 1.4);   // neon trim
-    for (const [x, d] of [[-4.6, -1], [4.6, 1]]) { c.fillStyle = '#4a3f37'; Art.rr(c, x - 0.8, -1.4 + sw * 0.5 * d, 1.6, 2.6, 0.7); c.fill(); c.fillStyle = '#c99a72'; c.beginPath(); c.arc(x, -1.6 + sw * 0.5 * d, 0.6, 0, TAU); c.fill(); }
-    const hd = c.createRadialGradient(-0.6, -0.6, 0.3, 0, 0, 2.4); hd.addColorStop(0, '#5a3a26'); hd.addColorStop(1, '#24160e');
+    c.fillStyle = L.trim; c.fillRect(-3.6, -0.3, 0.6, 1.4); c.fillRect(3, -0.3, 0.6, 1.4);   // neon trim (role colour; gold for veterans)
+    for (const [x, d] of [[-4.6, -1], [4.6, 1]]) { const ay = -1.4 + sw * 0.5 * d - (pose === 'work' ? 1.6 + arm * d : 0); c.fillStyle = '#4a3f37'; Art.rr(c, x - 0.8, ay, 1.6, 2.6, 0.7); c.fill(); c.fillStyle = L.skin; c.beginPath(); c.arc(x, ay - 0.2, 0.6, 0, TAU); c.fill(); }
+    const hd = c.createRadialGradient(-0.6, -0.6, 0.3, 0, 0, 2.4); hd.addColorStop(0, L.hair); hd.addColorStop(1, '#120b07');
     c.fillStyle = hd; c.beginPath(); c.arc(0, -0.2, 2.2, 0, TAU); c.fill();
-    c.fillStyle = '#c99a72'; c.beginPath(); c.ellipse(0, -2.1, 1.3, 0.7, 0, 0, TAU); c.fill();
+    c.fillStyle = L.skin; c.beginPath(); c.ellipse(0, -2.1, 1.3, 0.7, 0, 0, TAU); c.fill();
+    if (pose === 'sleep') { c.fillStyle = 'rgba(40,36,60,.9)'; Art.rr(c, -5, 0.2, 10, 4, 1.5); c.fill(); c.globalAlpha = 1; c.fillStyle = L.trim; c.font = '3px sans-serif'; const z = (t % 2) / 2; c.globalAlpha = 1 - z; c.fillText('z', 2.5 + z * 2, -3 - z * 3); c.globalAlpha = 1; }
     c.fillStyle = 'rgba(120,230,255,.8)'; c.fillRect(-1, -2.6, 2, 0.35);   // visor glint
     c.restore();
   }
@@ -2935,7 +3031,7 @@ class PilotState extends State {
 }
 class WalkState extends State {
   constructor(g) { super(g, 'walk'); this.interior = true; this.flight = true; }
-  enter(prev) { const g = this.game; if (prev === 'pilot') { const c = g.ship.cockpit; if (c) g.crew.placeAt(c); g.crew.face = -Math.PI / 2; } }
+  enter(prev) { const g = this.game; if (prev === 'pilot') { const c = g.ship.cockpit; if (c) g.crew.placeAt(c); g.crew.face = -Math.PI / 2; } Aboard.reset(g.crew.host); }
   update(dt) {
     const g = this.game, crew = g.crew;
     const rdt = dt / g.world.warp, mv = g.input.move();
@@ -2943,14 +3039,18 @@ class WalkState extends State {
     const face = crew.face, fwd = -mv.y;
     crew.update(rdt, { x: Math.cos(face) * fwd, y: Math.sin(face) * fwd });
     crew.face = face;   // walking backwards doesn't spin the character round
-    const m = crew.cell();
-    if (g.input.hit('use') && m && m.has('station') && crew.host === g.ship) { g.sm.go('pilot'); return; }
+    Aboard.step(g, crew.host, rdt);
+    const m = crew.cell(), mate = Aboard.near(g);
+    const use = g.input.hit('use');
+    if (use && m && m.has('station') && crew.host === g.ship) { g.sm.go('pilot'); return; }
+    if (use && mate) Aboard.talk(g, mate);
     g.fly(null, dt);
   }
   hint() {
     const g = this.game, m = g.crew.cell(), ap = g.autopilot.mode !== 'off' ? ` · autopilot ${g.autopilot.mode}` : ' · coasting';
     if (g.crew.host !== g.ship) return 'Stranded on a cut-off section — TOW brings you home';
     if (m && m.has('station')) return (g.touch ? 'USE: take the helm' : 'F: take the helm') + ap;
+    const mate = Aboard.near(g); if (mate) return `${mate.c.name} · ${mate.c.why || mate.c.state} — ${g.touch ? 'USE' : 'F'}: talk`;
     if (m && m.stats.oreCap) { const o = m.ore; return `Cargo bay: ${o.iron | 0} iron · ${o.ice | 0} ice · ${o.plat | 0} plat / ${m.stats.oreCap}`; }
     return (g.touch ? 'Stick: walk · turn' : 'W/S: walk · A/D: turn') + ap;
   }
@@ -3424,6 +3524,9 @@ class Game {
   /** Tap / click in flight: target whatever is under the pointer (ships and wrecks first, then planets). */
   pickAt(bx, by) {
     const w = this.world, cam = this.camera, W = this.renderer.cv.width, H = this.renderer.cv.height;
+    if (this.sm.cur.name === 'walk' && this.crew.host && this.crew.host.npcs) {   // walking: tap a crewmate to talk
+      const a = this.crew.host; for (const n of a.npcs.values()) { const p = a.gridToWorld(n.x, n.y), q = cam.toScreen(p.x, p.y, W, H); if (Math.hypot(q.x - bx, q.y - by) < Math.max(14, CELL * 0.4 * cam.zoom)) { Aboard.talk(this, n); return; } }
+    }
     let best = null, bd = 14;
     const pool = [...w.free.filter(b => b !== this.ship), ...w.activeRocks, ...w.system.colonies];
     for (const o of pool) { const p = o.padPos || o.pos, q = cam.toScreen(p.x, p.y, W, H), r = Math.max(bd, (o.boundR || o.r || 0) * cam.zoom), d = Math.hypot(q.x - bx, q.y - by); if (d < r && d < (best ? best.d : 1e9)) best = { o, d }; }
@@ -3616,7 +3719,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, Comms };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, Comms, Aboard };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
