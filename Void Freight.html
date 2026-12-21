@@ -692,7 +692,7 @@ register(class CruiseDrive extends Thrust(Module) {
   static stats = { key: 'cruise', name: 'Cruise Drive', cost: 450, mass: 4, hp: 60, color: '#3d5a80', thrust: 25, burn: 1 / 200000, nozzle: 0.9, cruise: true, desc: 'Fusion drive. Weak but sips fuel. Only outside gravity wells (C).' };
 });
 const Gyroscope = register(class Gyroscope extends Torque(Module) { static stats = { key: 'gyro', name: 'Gyroscope', cost: 180, mass: 1.5, hp: 50, color: '#59616c', torque: 40000, desc: 'Fuel-free rotation torque.' }; });
-const MiningLaser = register(class MiningLaser extends Miner(Module) { static stats = { key: 'laser', name: 'Mining Laser', cost: 260, mass: 1, hp: 40, color: '#6f7782', desc: 'Mines anything: rock, moons, planets, wrecks.' }; });
+const MiningLaser = register(class MiningLaser extends Miner(Module) { static stats = { key: 'laser', name: 'Mining Laser', cost: 260, mass: 1, hp: 40, color: '#6f7782', tend: 'mine', slots: 1, desc: 'Mines anything: rock, moons, planets, wrecks.' }; });
 const LandingGear = register(class LandingGear extends Gear(Module) { static stats = { key: 'gear', name: 'Landing Gear', cost: 60, mass: 0.5, hp: 80, color: '#4a4f57', desc: '+4 m/s safe touchdown each.' }; });
 register(class Door extends Walkable(Module) {
   static stats = { key: 'door', name: 'Door', cost: 60, mass: 1, hp: 70, color: '#737b85', rotatable: true, desc: 'Walkable. Slides open when someone is within one module. On the hull it is a hatch: open, it lets sunlight in.' };
@@ -700,8 +700,8 @@ register(class Door extends Walkable(Module) {
 });
 register(class Viewport extends Walkable(Module) { static stats = { key: 'window', name: 'Viewport', cost: 80, mass: 1, hp: 40, color: '#7f8a96', glass: true, desc: 'Walkable corridor with glass on the outside: sunlight shines in.' }; });
 register(class Bunk extends Walkable(Module) { static stats = { key: 'bunk', name: 'Crew Bunk', cost: 150, mass: 1.5, hp: 50, color: '#5a5066', berths: 2, desc: 'Walkable. Sleeps 2 crew. Crew without a bunk stand by.' }; });
-register(class Lab extends Walkable(Module) { static stats = { key: 'lab', name: 'Research Lab', cost: 400, mass: 2, hp: 50, color: '#3f5a66', workstation: 'research', desc: 'Walkable workstation. Scientists here earn research points.' }; });
-register(class Refinery extends Storage(Module) { static stats = { key: 'refinery', name: 'Refinery', cost: 500, mass: 4, hp: 70, color: '#5a3f3f', workstation: 'refine', fuelCap: 40, showTank: false, desc: 'Refiners turn ore into fuel here (1 t ore → 20 fuel).' }; });
+register(class Lab extends Walkable(Module) { static stats = { key: 'lab', name: 'Research Lab', cost: 400, mass: 2, hp: 50, color: '#3f5a66', tend: 'research', slots: 2, desc: 'Walkable workstation (2 crew). Scientists here earn research points.' }; });
+register(class Refinery extends Storage(Module) { static stats = { key: 'refinery', name: 'Refinery', cost: 500, mass: 4, hp: 70, color: '#5a3f3f', tend: 'refine', slots: 1, fuelCap: 40, showTank: false, desc: 'Refiners turn ore into fuel here (1 t ore → 20 fuel).' }; });
 register(class JumpDrive extends Jump(Module) { static stats = { key: 'jump', name: 'Jump Drive', cost: 950, mass: 5, hp: 70, color: '#3a2c55', desc: 'Jump between stars. Range = 450 ly·t ÷ mass. Needs open space.' }; });
 
 /* ===== 7. BODIES ===================================================== */
@@ -1486,16 +1486,16 @@ const ROLES = {}, JOBS = {};
 const defJob = j => (JOBS[j.key] = j), defRole = r => (ROLES[r.key] = r);
 const hasPart = (a, key) => a.list.some(m => m.stats.key === key);
 const perHour = (rate, dt, eff) => rate / 3600 * dt * eff;
+/** Every module that needs tending names its skill (stats.tend) and crew slots: that is where jobs get their workstations. */
+const tendParts = job => Object.values(MODS).map(C => Module.resolve(C)).filter(st => st.tend === job);
 defJob({ key: 'idle', name: 'Stand by', verb: 'standing by', run: () => 'standing by' });
 defJob({ key: 'mine', name: 'Mine ore', verb: 'mining', complexity: 1.0, run(a, c, dt, g, eff) {
-  if (!hasPart(a, 'laser')) return 'needs a Mining Laser aboard';
   let d = Infinity; for (const b of g.world.system.bodies) if (!(b instanceof Star)) d = Math.min(d, V.dist(a.pos, b.pos) - b.radius);
   if (d > 200) return 'nothing to mine within 200 km';
   const room = a.spec.oreCap - a.oreTotal; if (room <= 0.001) return 'cargo hold full';
   const t = Math.min(room, perHour(5, dt, eff)); a.addOre('iron', t * 0.7); a.addOre('ice', t * 0.25); a.addOre('plat', t * 0.05); return '';
 } });
 defJob({ key: 'refine', name: 'Refine fuel', verb: 'refining', complexity: 1.5, run(a, c, dt, g, eff) {
-  if (!hasPart(a, 'refinery')) return 'needs a Refinery aboard';
   const ore = a.oreTotal; if (ore < 0.001) return 'no ore to refine';
   const room = a.spec.fuelCap - a.fuel; if (room < 0.01) return 'fuel tanks full';
   const t = Math.min(ore, room / 20, perHour(3, dt, eff)), f = t / ore;
@@ -1508,7 +1508,6 @@ defJob({ key: 'repair', name: 'Repair hull', verb: 'repairing', complexity: 1.25
   for (const m of hurt) { const h = Math.min(heal, m.stats.hp - m.hp); m.hp += h; heal -= h; if (heal <= 0) break; } return '';
 } });
 defJob({ key: 'research', name: 'Research', verb: 'researching', complexity: 2.0, run(a, c, dt, g, eff) {
-  if (!hasPart(a, 'lab')) return 'needs a Research Lab aboard';
   g.research += perHour(6, dt, eff); return '';
 } });
 // A role is a starting specialty: the skills a hire already has. Anyone can learn any job.
@@ -1555,9 +1554,16 @@ const CrewSim = {
       const gap = now - a.workT; if (!crew.length || gap < 1) { if (!crew.length) a.workT = now; continue; }
       a.workT = now;
       const n = Math.min(400, Math.ceil(gap / 600)), dt = gap / n, berths = a.list.reduce((t, m) => t + (m.stats.berths || 0), 0);
+      // workstation slots on this structure, per job: crew take them in roster order
+      const slots = {}, seat = new Map();
+      for (const m of a.list) if (m.stats.tend) slots[m.stats.tend] = (slots[m.stats.tend] || 0) + (m.stats.slots || 1);
+      crew.forEach((c, k) => { if (k < berths && tendParts(c.job).length) { const used = [...seat.values()].filter(j => j === c.job).length; seat.set(c, used < (slots[c.job] || 0) ? c.job : null); } });
       for (let i = 0; i < n; i++) crew.forEach((c, k) => {
-        const job = JOBS[c.job] || JOBS.idle;
-        const why = !g.paid ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard' : job.run(a, c, dt, g, 0.6 + 0.2 * this.lvl(c, job.key));
+        const job = JOBS[c.job] || JOBS.idle, parts = tendParts(job.key), pn = parts.map(p => p.name).join(' or ');
+        const why = !g.paid ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard'
+          : parts.length && !slots[job.key] ? `needs a ${pn} aboard`
+          : parts.length && !seat.get(c) ? `every ${pn} is already crewed`
+          : job.run(a, c, dt, g, 0.6 + 0.2 * this.lvl(c, job.key));
         c.state = why ? 'idle' : 'working'; c.why = why || job.verb + (c.skills[job.key] == null ? ' (learning)' : ''); c.homeName = a.name; c.sys = g.world.system.key;
         if (!why) this.learn(g, c, job.key, dt);
       });
@@ -2803,7 +2809,7 @@ class HUD {
   }
   setupBuild() {
     const g = this.game, pal = $('#palette');
-    pal.innerHTML = Object.values(MODS).map(C => Module.resolve(C)).sort((a, b) => b.unique - a.unique).map(s => `<button data-mod="${s.key}">${s.name}<small>${s.unique ? 'free · one per ship' : '$' + s.cost} · ${s.desc}</small></button>`).join('');
+    pal.innerHTML = Object.values(MODS).map(C => Module.resolve(C)).sort((a, b) => b.unique - a.unique).map(s => `<button data-mod="${s.key}">${s.name}<small>${s.unique ? 'free · one per ship' : '$' + s.cost}${s.tend && JOBS[s.tend] ? ` · tended: ${JOBS[s.tend].name} (${s.slots || 1} crew)` : ''} · ${s.desc}</small></button>`).join('');
     pal.addEventListener('click', e => { const b = e.target.closest('[data-mod]'); if (!b) return; g.build.sel = b.dataset.mod; this.setTool('place'); const s = Module.resolve(MODS[g.build.sel]); this.buildInfo(`${s.name}: ${s.desc}`); this.bt = 0; });
     this.tools = { place: $('#t-place'), rotate: $('#t-rotate'), remove: $('#t-remove') };
     for (const k in this.tools) this.tools[k].addEventListener('click', () => this.setTool(k));
