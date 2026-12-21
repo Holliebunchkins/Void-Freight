@@ -4138,7 +4138,7 @@ class Game {
     try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; }
     try { const K = P && P.contracts ? JSON.parse(P.contracts) : {}; this.contracts = K.list || []; this.rep = K.rep == null ? 1 : K.rep; } catch (_) { this.contracts = []; this.rep = 1; } this._contractDay = null;
     try { this.rescued = (P && P.rescued ? JSON.parse(P.rescued) : []).map(c => Object.assign(CrewSim.upgrade(c), { rescued: true })); } catch (_) { this.rescued = []; } this.unread = 0; this.commsPending = null;
-    this.ship = P ? Assembly.fromString(P.mods, false) : new Assembly();   // your ship as you built it — no prefab stand-in this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
+    this.ship = P ? Assembly.fromString(P.mods, false) : new Assembly(); /* your ship as you built it — no prefab stand-in */ this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
     this.design = P ? P.design : this.ship.serialize();
     this.world.add(this.ship);
     this.target = null; this.autopilot.set('off'); this.warpIndex = 0; this.world.warp = 1; this.mapLevel = 0;
