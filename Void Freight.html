@@ -74,6 +74,10 @@ body:is([data-state=dock],[data-state=build],[data-state=galaxy]) :is(#touch,#hi
 .card .grid small{color:var(--dim)}
 .card .crow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 10px;align-items:center;padding:6px 0;border-bottom:1px solid #222}
 .card .crow small{color:var(--dim)}.card .crow .st{grid-column:1/-1;font-size:13px}.card .crow .st.idle{color:#ff9966}.card .crow .st.working{color:#7dffb0}
+.clog{max-height:38vh;overflow:auto;border:1px solid #222;border-radius:10px;padding:6px 10px;margin:8px 0;font-size:15px;line-height:1.35}
+.clog .msg{margin:3px 0}.clog .me{color:var(--peach);text-align:right}.clog .crew b{color:var(--gold);font-weight:normal}.clog .sys{color:var(--dim)}.clog small{color:#555;margin-right:6px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.chips small{width:100%;color:var(--dim)}.chips button{font-size:13px;min-height:0;height:auto;padding:3px 10px 2px;border-radius:12px;margin:0}.chips button.on{background:var(--gold);color:#000}
+.cin{display:flex;gap:6px;margin-top:8px}.cin input{flex:1;background:#000;color:var(--peach);border:1px solid #555;border-radius:12px;font:inherit;font-size:16px;padding:6px 10px}
 .card select{background:#000;color:var(--peach);border:1px solid #444;border-radius:8px;font:inherit;padding:2px 6px;max-width:44vw}
 .card .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;justify-content:flex-end}
 .card .btns button{min-width:120px}
@@ -174,6 +178,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
   <button data-tap="galaxy">GALAXY</button>
   <button id="b-build" data-tap="build">BUILD</button>
   <button id="b-crew" data-tap="crew">CREW</button>
+  <button id="b-comms" data-tap="comms">COMMS</button>
   <button id="b-port" class="hot" data-tap="port" hidden>PORT</button>
   <button id="b-tow" class="red" data-tap="tow" hidden>TOW $150</button>
 </div>
@@ -198,6 +203,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
 
 <div id="dock" class="modal" hidden><div class="card" id="dockcard"></div></div>
 <div id="crewm" class="modal" hidden><div class="card" id="crewcard"></div></div>
+<div id="commsm" class="modal" hidden><div class="card" id="commscard"></div></div>
 
 <div id="build" hidden>
   <div id="btools">
@@ -246,7 +252,7 @@ body.touch #b-auto,body.touch #b-tgt{display:none}
       <div><b>G</b> galaxy map + jump</div>
       <div><b>TAB</b> target · <b>T</b> full autopilot</div>
       <div><b>Y</b> rotation lock · <b>U</b> move lock</div>
-      <div><b>K</b> gravity lock · <b>O</b> orbit lock · <b>L</b> claim target · <b>H</b> crew · click to target</div>
+      <div><b>K</b> gravity lock · <b>O</b> orbit lock · <b>L</b> claim target · <b>H</b> crew · <b>N</b> comms · click to target</div>
       <div><b>M</b> map · <b>wheel</b> zoom</div>
       <div><b>R</b> rotation assist</div>
       <div><b>P</b> spaceport (landed)</div>
@@ -382,7 +388,7 @@ class Events {
 const BIND = {
   up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
   strafeL: ['KeyQ'], strafeR: ['KeyE'], laser: ['Space'], brake: ['KeyX'],
-  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], claim: ['KeyL'], crew: ['KeyH'], target: ['Tab'], map: ['KeyM'],
+  use: ['KeyF', 'Enter'], assist: ['KeyR'], auto: ['KeyT'], lockRot: ['KeyY'], lockMove: ['KeyU'], lockOrbit: ['KeyO'], gravLock: ['KeyK'], claim: ['KeyL'], crew: ['KeyH'], comms: ['KeyN'], target: ['Tab'], map: ['KeyM'],
   port: ['KeyP'], debug: ['Backquote'], build: ['KeyB'], galaxy: ['KeyG'], cruise: ['KeyC'],
   warpUp: ['Period'], warpDown: ['Comma'], tow: [],
 };
@@ -1579,7 +1585,7 @@ const CrewSim = {
           : job.run(a, c, dt, g, 0.6 + 0.2 * this.lvl(c, job.key));
         const tm = !why && job.bonus ? seat.get(c) : null, tb = tm ? 0.05 + 0.05 * this.lvl(c, job.key) : 0;
         if (tm) tuned.set(tm, Math.max(tuned.get(tm) || 0, tb));
-        c.state = why ? 'idle' : 'working'; c.why = why || job.verb + (tm ? ` ${tm.stats.name} · +${Math.round(tb * 100)}% ${job.bonus}` : '') + (c.skills[job.key] == null ? ' (learning)' : ''); c.homeName = a.name; c.sys = g.world.system.key;
+        c.whyJob = c.job; c.state = why ? 'idle' : 'working'; c.why = why || job.verb + (tm ? ` ${tm.stats.name} · +${Math.round(tb * 100)}% ${job.bonus}` : '') + (c.skills[job.key] == null ? ' (learning)' : ''); c.homeName = a.name; c.sys = g.world.system.key;
         if (!why) this.learn(g, c, job.key, dt);
       });
       for (const m of a.list) { const tb = tuned.get(m) || 0; if ((m.tb || 0) !== tb) { m.tb = tb; a.dirty = true; } }
@@ -1595,6 +1601,7 @@ const CrewSim = {
     while (c.skills[job] < this.MAX && c.xp[job] >= this.xpNeed(c, job)) {
       c.xp[job] -= this.xpNeed(c, job); c.skills[job]++;
       g.hud.toast(`${c.name}: ${JOBS[job].name} level ${c.skills[job]} — works faster, now $${this.wage(c)}/h`);
+      if (g.comms) Comms.say(g, c, 'level', { job: JOBS[job].name, n: c.skills[job] });
     }
     Fleet.promote(g, c);
   },
@@ -1660,6 +1667,7 @@ const Fleet = {
     for (const j in JOBS) if (j !== 'idle') { c.skills[j] = CrewSim.MAX; c.xp[j] = 0; }
     if (c.veteran) return;
     c.veteran = true; c.goal = c.goal || (Object.values(GOALS).find(x => x.role === c.role) || GOALS['trading-co']).key; c.behavior = c.behavior || GOALS[c.goal].behavior; c.ledger = c.ledger || {};
+    if (!quiet && g.comms) Comms.post(g, 'COMMS', `◆ ${c.name} mastered every skill and is now a veteran: a friend for life, no pay needed.`, 'sys');
     if (!quiet) g.hud.toast(`◆ ${c.name} mastered every skill — a veteran and a friend for life. Goal: ${GOALS[c.goal].name}. No more pay.`);
   },
   /** Where a leg goes. Returns something with pos / vel / alive / name, or null. */
@@ -1724,7 +1732,171 @@ const Fleet = {
     }
   },
 };
+const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const fmtTime = s => s > 86400 ? (s / 86400).toFixed(1) + ' d' : s > 3600 ? (s / 3600).toFixed(1) + ' h' : s > 60 ? Math.ceil(s / 60) + ' min' : Math.ceil(s) + ' s';
+
+/* ===== 10d. COMMS ====================================================
+   Orders in plain words, decoded by rules (no AI model: instant, offline,
+   the same every time). decode() turns text into an order; the order is
+   the same task data the roster and the catch-up sim use. say() encodes a
+   crew reply in that person's own voice. Open-ended: add a verb by adding
+   words to VERBS. */
+const Comms = {
+  MAX_LOG: 60,
+  // words → what they mean. job: sets the crew job · beh: a veteran captain's behaviour · move / status / captain / base / release
+  VERBS: [
+    { re: /\b(status|report|update|how('?s| is)( it)? going|what are you doing|sitrep)\b/, act: 'status' },
+    { re: /\b(take (command|the helm)|captain|command|pilot)\b/, act: 'captain' },
+    { re: /\b(give up|leave|hand back|release) (the )?(ship|vessel|command|helm)\b/, act: 'release' },
+    { re: /\b(escort|follow|guard|cover|wing(man)?)\b/, act: 'beh', beh: 'escort' },
+    { re: /\b(haul|trade|trading|sell|deliver to (a |the )?colony|freight)\b/, act: 'beh', beh: 'hauler' },
+    { re: /\b(keep station|hold station|stay|wait|park)\b/, act: 'beh', beh: 'station' },
+    { re: /\b(use|make|set) .+ (as )?(your |the )?base\b|\bbase (at|on|is)\b/, act: 'base' },
+    { re: /\b(move|go|transfer|relocate|board|ship out|head over|report to|live on)\b/, act: 'move' },
+    { re: /\b(stand ?by|idle|rest|relax|stop( work(ing)?)?|take (a|the) break|knock off)\b/, act: 'job', job: 'idle' },
+    { re: /\b(refin\w*|process\w*|make fuel|crack ice|fuel up)\b/, act: 'job', job: 'refine' },
+    { re: /\b(mine|mining|dig|drill|harvest|ore)\b/, act: 'job', job: 'mine' },
+    { re: /\b(repair\w*|fix\w*|patch\w*|weld\w*|mend)\b/, act: 'job', job: 'repair' },
+    { re: /\b(research\w*|study|science|experiment\w*|lab)\b/, act: 'job', job: 'research' },
+    { re: /\b(rcs|thrusters?)\b/, act: 'job', job: 'rcs' },
+    { re: /\b(gyro\w*|spin|turning)\b/, act: 'job', job: 'gyro' },
+    { re: /\b(jump|calibrat\w*|nav(igation)?)\b/, act: 'job', job: 'jump' },
+    { re: /\b(engines?|drives?|tune|tuning|propulsion)\b/, act: 'job', job: 'engines' },
+    { re: /\?\s*$/, act: 'status' },   // any other question: tell me how it's going
+  ],
+  TONES: {
+    crisp: { ack: ['Aye, captain. {doing} now.', 'Understood. {doing}.', 'Copy that — {doing}.'], cant: ['Can\'t do that yet, captain: {why}.', 'Negative — {why}.'], ask: ['{q}, captain?'], unknown: ['Say again, captain? I can mine, refine, repair, research, tune engines, RCS or gyros, calibrate the jump drive, stand by, or move somewhere.'], status: ['{why}. {skill}.'], moved: ['Moving to {place}, captain.'], report: ['Captain, {why}.'], level: ['{job} is up to level {n}, captain.'] },
+    easy: { ack: ['Sure thing — {doing}.', 'You got it. {doing}.', 'No problem, {doing}.'], cant: ['Ah, can\'t right now — {why}.', 'Wish I could, but {why}.'], ask: ['{q}?', 'Uh, {q}?'], unknown: ['Not sure what you mean, boss. Try: mine, refine, repair, research, tune engines, stand by, move to somewhere, or status.'], status: ['{why}. {skill}.', 'All good — {why}. {skill}.'], moved: ['Heading over to {place}.'], report: ['Hey boss, {why}.'], level: ['Getting the hang of it — {job} level {n}!'] },
+    gruff: { ack: ['Fine. {doing}.', '{doing}. Happy?', 'On it.'], cant: ['Can\'t. {why}.', 'Not happening — {why}.'], ask: ['{q}?'], unknown: ['What? Speak plainly: mine, refine, repair, research, tune, stand by, move, status.'], status: ['{why}. {skill}.'], moved: ['Packing my bag for {place}.'], report: ['Heads up: {why}.'], level: ['{job} level {n}. Told you I was good.'] },
+    bright: { ack: ['On it! {doing} right away.', 'Ooh, yes — {doing}!', 'Love it. {doing}!'], cant: ['Oh no — {why}. Can we fix that?', 'I\'d love to, but {why}!'], ask: ['{q}? Just tell me!'], unknown: ['Hmm, I didn\'t catch that! I can mine, refine, repair, research, tune things, stand by, or move — what\'ll it be?'], status: ['{why}! {skill}.'], moved: ['Off to {place}! See you there.'], report: ['Captain! {why}.'], level: ['{job} level {n}! I\'m getting good at this!'] },
+  },
+  tone(c) { const k = Object.keys(this.TONES); return this.TONES[k[hashString(c.id) % k.length]]; },
+  /** Encoder: a reply in this person's voice. */
+  say(g, c, kind, vars = {}) {
+    const T = this.tone(c), list = T[kind] || T.ack, line = list[(hashString(c.id + kind + Math.floor(g.world.time)) >>> 3) % list.length];
+    let txt = line.replace(/\{(\w+)\}/g, (_, k) => vars[k] != null ? vars[k] : '');
+    txt = (txt.charAt(0).toUpperCase() + txt.slice(1)).replace(/([.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
+    this.post(g, c.name.split(' ')[0], txt, 'crew');
+  },
+  post(g, from, text, kind) {
+    g.comms.push({ t: Math.floor(g.world.time), from, text, kind }); if (g.comms.length > this.MAX_LOG) g.comms.shift();
+    if (kind !== 'me' && $('#commsm').hidden) g.unread = (g.unread || 0) + 1;
+    if ($('#commsm') && !$('#commsm').hidden) g.hud.renderCommsLog();
+  },
+  norm: s => s.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim(),
+  /** Who is this for? First or last name (or the start of one), several names, or everyone. */
+  who(g, t, pool = g.roster) {
+    if (/\b(all|everyone|everybody|crew|team|y'?all)\b/.test(t)) return pool.slice();
+    const words = t.split(/[^a-z']+/).filter(w => w.length >= 2 && !this.isWord(w));
+    const groups = words.map(w => pool.filter(c => c.name.toLowerCase().split(' ').some(p => p === w || (w.length >= 3 && p.startsWith(w))))).filter(x => x.length);
+    const out = new Set(); let amb = null;
+    for (const grp of groups) {
+      if (grp.length === 1) { out.add(grp[0]); continue; }
+      const pinned = groups.filter(h => h !== grp && h.length === 1 && grp.includes(h[0]));   // "Teo Novak": the surname settles it
+      if (!pinned.length) amb = grp;
+    }
+    if (amb && !amb.some(c => out.has(c))) return { amb };
+    return [...out];
+  },
+  isWord(w) { return this.VERBS.some(v => v.re.test(w)) || ['the', 'and', 'for', 'you', 'your', 'ship', 'base', 'now', 'please', 'all'].includes(w); },
+  /** Which place is named: your ship, or a claimed structure. */
+  place(g, t) {
+    const hosts = CrewSim.hosts(g); let best = null;
+    for (const [sid, a] of hosts) { const n = (sid === 'ship' ? 'ship' : a.name).toLowerCase(); if (t.includes(n) && (!best || n.length > best.n.length)) best = { sid, a, n }; }
+    if (!best && /\b(my ship|the ship|here|aboard|home)\b/.test(t)) best = { sid: 'ship', a: g.ship, n: 'ship' };
+    return best;
+  },
+  /** Decoder: text → orders. Missing parts become a question, remembered for the next message. */
+  decode(g, raw) {
+    const t = this.norm(raw), pend = g.commsPending, verb = this.VERBS.find(v => v.re.test(t)), place = this.place(g, t);
+    let crew = this.who(g, t, pend && pend.amb ? pend.amb : g.roster);   // answering "which Teo?": only those two count
+    if (crew.amb) { const first = crew.amb[0].name.split(' ')[0]; return { ask: 'who', amb: crew.amb, order: pend && pend.amb ? pend.order : { verb, place }, q: `Which ${first} — ${crew.amb.map(c => c.name.split(' ').slice(1).join(' ')).join(' or ')}` }; }
+    if (pend && (!verb || !crew.length)) {   // answering a question we asked
+      if (!crew.length) crew = pend.crew;
+      if (pend.need === 'who' && crew.length && pend.order && pend.order.verb) return { crew, verb: pend.order.verb, place: pend.order.place || place };
+      if (pend.need === 'who' && crew.length && verb) return { crew, verb, place };
+      if (pend.need === 'where' && place && pend.order) return { crew, verb: pend.order.verb, place };
+      if (pend.need === 'what' && verb) return { crew, verb, place };
+    }
+    if (!g.roster.length) return { error: 'You have no crew yet. Hire at a colony spaceport (P).' };
+    if (!crew.length && g.roster.length === 1) crew = g.roster.slice();
+    if (!crew.length) return { ask: 'who', order: { verb, place }, q: 'Who is that for' };
+    if (!verb) {   // named someone but no order we know: a bare name is a question, anything else is not understood
+      const names = new Set(crew.flatMap(c => c.name.toLowerCase().split(' ')));
+      const rest = t.split(/[^a-z']+/).filter(w => w.length >= 2 && !names.has(w) && !['hey', 'hi', 'ok', 'please', 'captain', 'now'].includes(w) && !crew.some(c => c.name.toLowerCase().split(' ').some(p => p.startsWith(w))));
+      return rest.length ? { unknown: true, crew } : { ask: 'what', crew, q: 'What should I do' };
+    }
+    return { crew, verb, place };
+  },
+  /** Carry out an order and reply. */
+  run(g, o) {
+    g.commsPending = null;
+    if (o.error) return this.post(g, 'COMMS', o.error, 'sys');
+    if (o.unknown) { for (const c of o.crew) this.say(g, c, 'unknown'); return; }
+    if (o.ask) { g.commsPending = { need: o.ask, crew: o.crew || [], order: o.order, amb: o.amb }; if (o.crew && o.crew.length) return this.say(g, o.crew[0], 'ask', { q: o.q }); return this.post(g, 'COMMS', o.q + '?' + (/^Which/.test(o.q) ? '' : ' Name someone, or say "everyone".'), 'sys'); }
+    const { verb, place } = o;
+    for (const c of o.crew) {
+      const act = verb.act;
+      if (act === 'status') { this.say(g, c, 'status', { why: c.vessel ? (c.fwhy || 'flying') : c.why || 'just got here', skill: this.skillLine(c) }); continue; }
+      if (act === 'job') {
+        if (c.vessel && verb.job === 'mine') { this.captainBeh(g, c, 'miner', place); continue; }
+        c.job = verb.job; c.pendingReport = true; this.say(g, c, 'ack', { doing: JOBS[verb.job].verb + (c.skills[verb.job] == null && verb.job !== 'idle' ? ' — first time, I\'ll learn' : '') }); continue;
+      }
+      if (act === 'move') {
+        if (!place) { g.commsPending = { need: 'where', crew: o.crew, order: { verb } }; this.say(g, c, 'ask', { q: 'Move where' }); break; }
+        if (place.sid === c.home) { this.say(g, c, 'cant', { why: 'I\'m already aboard ' + place.a.name }); continue; }
+        const ok = g.crewHomes(c).some(([sid]) => sid === place.sid);
+        if (!ok) { this.say(g, c, 'cant', { why: `I need a ride — bring your ship alongside ${place.a.name} (within ${CFG.BUILD_RANGE} km, matched speed)` }); continue; }
+        c.home = place.sid; c.pendingReport = true; this.say(g, c, 'moved', { place: place.a.name }); continue;
+      }
+      if (!c.veteran && ['captain', 'release', 'beh', 'base'].includes(act)) { this.say(g, c, 'cant', { why: 'only a veteran can captain a vessel — I still have skills to master' }); continue; }
+      if (act === 'captain') {
+        const v = place && place.sid !== 'ship' ? place.a : null;
+        if (!v) { g.commsPending = { need: 'where', crew: [c], order: { verb } }; this.say(g, c, 'ask', { q: 'Which vessel' }); break; }
+        if (!v.hasHelm) { this.say(g, c, 'cant', { why: v.name + ' has no cockpit' }); continue; }
+        const near = V.dist(v.pos, g.ship.pos) < CFG.BUILD_RANGE && Math.hypot(v.vel.x - g.ship.vel.x, v.vel.y - g.ship.vel.y) < CFG.BUILD_RELV;
+        if (!near && c.vessel !== v.sid) { this.say(g, c, 'cant', { why: `bring me alongside ${v.name} first` }); continue; }
+        g.setCaptain(c, v.sid); this.say(g, c, 'ack', { doing: 'taking command of ' + v.name }); continue;
+      }
+      if (act === 'release') { if (!c.vessel) { this.say(g, c, 'cant', { why: 'I\'m not commanding anything' }); continue; } const n = c.vesselName; g.setCaptain(c, ''); this.say(g, c, 'ack', { doing: 'handing back ' + n }); continue; }
+      if (act === 'beh') { this.captainBeh(g, c, verb.beh, place); continue; }
+      if (act === 'base') { if (!place || place.sid === 'ship') { this.say(g, c, 'ask', { q: 'Which outpost' }); g.commsPending = { need: 'where', crew: [c], order: { verb } }; break; } c.base = place.sid; c.fs = { leg: 0, eta: null }; this.say(g, c, 'ack', { doing: 'using ' + place.a.name + ' as base' }); continue; }
+    }
+    g.save();
+  },
+  captainBeh(g, c, beh, place) {
+    if (!c.veteran) return this.say(g, c, 'cant', { why: 'only a veteran can run a vessel' });
+    if (!c.vessel) return this.say(g, c, 'cant', { why: 'I need a vessel first — tell me to take command of one' });
+    c.behavior = beh; c.fs = { leg: 0, eta: null };
+    if (place && place.sid !== 'ship' && place.sid !== c.vessel) c.base = place.sid;
+    this.say(g, c, 'ack', { doing: BEHAVIORS[beh].name.toLowerCase() + (place && place.sid !== 'ship' ? ' · base ' + place.a.name : '') });
+  },
+  skillLine(c) {
+    if (c.veteran) return GOALS[c.goal] ? 'Working toward: ' + GOALS[c.goal].name.toLowerCase() : 'Every skill mastered';
+    const j = c.job, n = c.skills[j]; if (j === 'idle' || n == null) return `${CrewSim.levels(c)} skill levels so far`;
+    return n >= CrewSim.MAX ? `${JOBS[j].name} is maxed` : `${JOBS[j].name} level ${n}, ${Math.floor((c.xp[j] || 0) / CrewSim.xpNeed(c, j) * 100)}% to ${n + 1}`;
+  },
+  /** After each sim tick: answer pending orders, and speak up when work stops for a reason. */
+  after(g) {
+    for (const c of g.roster) {
+      if (c.state === 'away') { c.pendingReport = false; continue; }
+      if (c.pendingReport && c.why && c.whyJob === c.job) { c.pendingReport = false; if (c.state === 'idle' && c.job !== 'idle') { this.say(g, c, 'cant', { why: c.why }); (c.told || (c.told = {}))[c.why] = g.world.time; } c.lastWhy = c.why; continue; }
+      if (c.whyJob !== c.job) continue;
+      const seen = c.told || (c.told = {});
+      if (c.state === 'idle' && c.job !== 'idle' && c.why && c.why !== c.lastWhy && !/unpaid/.test(c.why) && !(g.world.time - (seen[c.why] ?? -1e9) < 3600)) { seen[c.why] = g.world.time; this.say(g, c, 'report', { why: c.why }); }
+      c.lastWhy = c.why;
+    }
+    const paidNow = g.paid; if (g._paidWas !== undefined && paidNow !== g._paidWas && g.roster.some(c => !c.veteran)) this.post(g, 'COMMS', paidNow ? 'Payroll restored. Crew back to work.' : 'Payroll missed — crew are standing by until paid.', 'sys');
+    g._paidWas = paidNow;
+  },
+  /** Tap orders: build the same sentence you could type. */
+  chips(g) {
+    const who = [...g.roster.map(c => c.name.split(' ')[0]), 'Everyone'];
+    const what = ['mine', 'refine', 'repair', 'research', 'tune engines', 'tune RCS', 'tune gyros', 'calibrate jump drive', 'stand by', 'status', 'move to', 'take command of', 'escort me', 'haul ore', 'keep station', 'use as base'];
+    const where = [...CrewSim.hosts(g)].map(([sid, a]) => sid === 'ship' ? 'my ship' : a.name);
+    return { who, what, where };
+  },
+};
 
 /* ===== 11. DATABASE (tree, deltas only) ==============================
    <G seed t v>
@@ -1784,7 +1956,7 @@ class GalaxyDB {
       q[qq.slice(1)].push(`<S id="${esc(id)}" seen="1">${parts.join('')}</S>`);
     }
     const P = this.player;
-    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew></Player>` : '';
+    const pl = P ? `<Player sys="${esc(P.sys)}" rel="${esc(P.rel)}" x="${P.x}" y="${P.y}" vx="${P.vx}" vy="${P.vy}" a="${+P.a.toFixed(4)}" park="${P.park}" credits="${P.credits}" research="${+(P.research || 0).toFixed(2)}" w="${P.w == null ? '' : P.w}" seedText="${esc(P.seedText || '')}"><Ship>${esc(P.mods)}</Ship><Design>${esc(P.design)}</Design><Crew>${esc(P.crew || '[]')}</Crew><Comms>${esc(P.comms || '[]')}</Comms></Player>` : '';
     return `<G seed="${this.seed}" t="${+this.time.toFixed(2)}" v="3">${[1, 2, 3, 4].map(n => q[n].length ? `<Q n="${n}">${q[n].join('')}</Q>` : '').join('')}${pl}</G>`;
   }
   static fromXML(str) {
@@ -1799,7 +1971,7 @@ class GalaxyDB {
       for (const O of kids(S, 'O')) n.objects.push({ rel: O.getAttribute('rel'), x: +O.getAttribute('x'), y: +O.getAttribute('y'), vx: +O.getAttribute('vx'), vy: +O.getAttribute('vy'), a: +O.getAttribute('a'), park: +O.getAttribute('park'), c: +O.getAttribute('c') || 0, n: O.getAttribute('n') || '', t: +O.getAttribute('t') || 0, id: O.getAttribute('id') || '', w: O.hasAttribute('w') ? +O.getAttribute('w') : '', mods: O.textContent });
     }
     const P = kids(G, 'Player')[0];
-    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]' };
+    if (P) db.player = { sys: P.getAttribute('sys'), rel: P.getAttribute('rel'), x: +P.getAttribute('x'), y: +P.getAttribute('y'), vx: +P.getAttribute('vx'), vy: +P.getAttribute('vy'), a: +P.getAttribute('a'), park: +P.getAttribute('park'), credits: +P.getAttribute('credits'), seedText: P.getAttribute('seedText'), mods: kids(P, 'Ship')[0].textContent, design: kids(P, 'Design')[0].textContent, research: +P.getAttribute('research') || 0, w: P.getAttribute('w') === '' || !P.hasAttribute('w') ? null : +P.getAttribute('w'), crew: kids(P, 'Crew')[0] ? kids(P, 'Crew')[0].textContent : '[]', comms: kids(P, 'Comms')[0] ? kids(P, 'Comms')[0].textContent : '[]' };
     return db;
   }
 }
@@ -2979,6 +3151,29 @@ class HUD {
   }
   showDock(on) { $('#dock').hidden = !on; if (on) this.renderDock(); }
   showCrew(on) { $('#crewm').hidden = !on; if (on) this.renderCrew(); }
+  showComms(on) { $('#commsm').hidden = !on; if (on) { this.game.unread = 0; this.renderComms(); setTimeout(() => { const i = $('#cin'); if (i && !this.game.touch) i.focus(); }, 0); } }
+  /** Comms: the log, tap-to-build orders, and a text box. Both make the same sentence for the decoder. */
+  renderComms() {
+    const g = this.game, card = $('#commscard'), ch = Comms.chips(g), b = this.cb || (this.cb = { who: '', what: '', where: '' });
+    const row = (label, key, list) => `<div class="chips"><small>${label}</small>${list.map(x => `<button data-chip="${key}" data-v="${esc(x)}" class="${b[key] === x ? 'on' : ''}">${esc(x)}</button>`).join('')}</div>`;
+    card.innerHTML = `<h1>COMMS</h1><div class="clog" id="clog"></div>
+      ${g.roster.length ? row('WHO', 'who', ch.who) + row('DO', 'what', ch.what) + row('WHERE', 'where', ch.where) : '<p>No crew to talk to yet. Hire at a colony spaceport (P).</p>'}
+      <div class="cin"><input id="cin" placeholder="e.g. Kira, refine fuel · everyone status · Teo, move to Outpost 1" autocomplete="off"><button id="c-send" class="hot">SEND</button></div>
+      <div class="btns"><button id="cm-close">CLOSE</button></div>`;
+    this.renderCommsLog();
+    const compose = () => { const w = b.what, place = b.where; let t = b.who ? b.who + ', ' : '';
+      if (w === 'use as base') t += place ? `use ${place} as base` : 'use as base'; else t += w + (place && /move to|take command of|haul|mine|keep station/.test(w) ? ' ' + place : '');
+      $('#cin').value = t.trim(); };
+    card.querySelectorAll('[data-chip]').forEach(el => el.onclick = () => { const k = el.dataset.chip; b[k] = b[k] === el.dataset.v ? '' : el.dataset.v; card.querySelectorAll(`[data-chip="${k}"]`).forEach(x => x.classList.toggle('on', x.dataset.v === b[k])); compose(); });
+    const send = () => { const i = $('#cin'), t = i.value.trim(); if (!t) return; Comms.post(g, 'You', t, 'me'); Comms.run(g, Comms.decode(g, t)); i.value = ''; this.cb = { who: '', what: '', where: '' }; card.querySelectorAll('[data-chip]').forEach(x => x.classList.remove('on')); this.renderCommsLog(); };
+    $('#c-send').onclick = send; $('#cin').onkeydown = e => { if (e.key === 'Enter') send(); if (e.key === 'Escape') this.showComms(false); };
+    $('#cm-close').onclick = () => this.showComms(false);
+  }
+  renderCommsLog() {
+    const el = $('#clog'); if (!el) return; const g = this.game;
+    el.innerHTML = g.comms.map(m => `<div class="msg ${m.kind}"><small>${fmtClock(m.t)}</small>${m.kind === 'crew' ? `<b>${esc(m.from)}:</b> ` : m.kind === 'sys' ? '· ' : ''}${esc(m.text)}</div>`).join('') || '<div class="msg sys">· Channel open. Give an order below.</div>';
+    el.scrollTop = el.scrollHeight;
+  }
   /** Crew roster: status, job and where they live. (Comms orders come later; this is the direct control.) */
   renderCrew() {
     const g = this.game, R = g.roster, hour = R.reduce((t, c) => t + CrewSim.wage(c), 0), card = $('#crewcard');
@@ -2993,11 +3188,7 @@ class HUD {
       <div class="btns"><button id="c-close" class="hot">CLOSE</button></div>`;
     card.querySelectorAll('[data-job]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.job); c.job = el.value; g.save(); });
     card.querySelectorAll('[data-home]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.home); c.home = el.value; g.save(); this.renderCrew(); });
-    card.querySelectorAll('[data-ves]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.ves), old = c.vessel && g.world.free.find(b => b.sid === c.vessel);
-      if (old) { old.gravLock = false; old.captainName = ''; old.captain = null; if (old.ap) old.ap.set('off'); }
-      c.vessel = el.value; c.fs = { leg: 0, eta: null };
-      if (c.vessel) { const v = g.world.free.find(b => b.sid === c.vessel); c.home = c.vessel; if (v) { v.captainName = c.name.split(' ')[0]; c.vesselName = v.name; } this.toast(`${c.name} takes command of ${c.vesselName}`); }
-      g.save(); this.renderCrew(); });
+    card.querySelectorAll('[data-ves]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.ves); g.setCaptain(c, el.value); if (c.vessel) this.toast(`${c.name} takes command of ${c.vesselName}`); this.renderCrew(); });
     card.querySelectorAll('[data-beh]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.beh); c.behavior = el.value; c.fs = { leg: 0, eta: null }; g.save(); });
     card.querySelectorAll('[data-base]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.base); c.base = el.value; c.fs = { leg: 0, eta: null }; g.save(); });
     $('#c-close').onclick = () => this.showCrew(false);
@@ -3066,6 +3257,7 @@ class HUD {
     e.hint.textContent = g.sm.cur.hint(); e.hint.hidden = !e.hint.textContent;
     const fl = !!g.sm.cur.flight;
     e.build.hidden = !fl; e.port.hidden = !(g.atPad() && fl);
+    { const cb = $('#b-comms'), n = g.unread || 0; cb.textContent = n ? `COMMS · ${n}` : 'COMMS'; cb.classList.toggle('lock', n > 0); }
     e.tow.hidden = !(fl && !g.atPad() && (s.fuel < 0.5 || s.spec.axis.thrust <= 0 || g.crew.host !== s));
     if (g.debug) e.dbg.textContent = `fps ${g.fps | 0}  substeps ${g.lastSteps}  dt ${g.lastDt.toExponential(2)} s\nstate ${g.sm.cur.name}  t ${w.time.toFixed(1)} s\nsystem ${w.system.key}  near ${ref.name}\npos km ${s.pos.x.toFixed(3)}, ${s.pos.y.toFixed(3)}\nvel rel ${fmtSpeed(sp)}  g ${(s.gMag * 1000).toExponential(2)} m/s²\nmass ${s.mass.toFixed(2)} t  I ${s.inertia.toExponential(2)}\nparked ${!!s.parked}  landed ${s.landed}\nbodies ${w.system.bodies.length}  rocks live ${w.activeRocks.length}  free ${w.free.length}\nTOKEN ${s.token}`;
   }
@@ -3102,6 +3294,7 @@ class Game {
     this.world.loadSystem(rec); this.db.apply(this.world);
     this.credits = P ? P.credits : CFG.START_CREDITS; this.research = P && P.research || 0; this.paid = true;
     try { this.roster = (P && P.crew ? JSON.parse(P.crew) : []).map(c => CrewSim.upgrade(c)); } catch (_) { this.roster = []; }
+    try { this.comms = P && P.comms ? JSON.parse(P.comms) : []; } catch (_) { this.comms = []; } this.unread = 0; this.commsPending = null;
     this.ship = P ? Assembly.fromString(P.mods) : new Assembly(); this.ship.keepEmpty = true; this.ship.refresh(); this.ship.name = 'Your ship'; this.ship.workT = P && P.w != null ? P.w : null;
     this.design = P ? P.design : this.ship.serialize();
     this.world.add(this.ship);
@@ -3212,6 +3405,14 @@ class Game {
     const berths = this.ship.list.reduce((t, m) => t + (m.stats.berths || 0), 0), aboard = this.roster.filter(k => k.home === 'ship').length;
     this.hud.toast(`${c.name} (${ROLES[c.role].name}) joins your crew` + (aboard > berths ? ' — build a Crew Bunk or they will stand by' : ''));
     this.hud.renderDock(); this.save();
+  }
+  /** Put a veteran in command of a claimed vessel (sid), or '' to stand them down. */
+  setCaptain(c, sid) {
+    const old = c.vessel && this.world.free.find(b => b.sid === c.vessel);
+    if (old) { old.gravLock = false; old.captainName = ''; old.captain = null; if (old.ap) old.ap.set('off'); }
+    c.vessel = sid; c.fs = { leg: 0, eta: null };
+    if (sid) { const v = this.world.free.find(b => b.sid === sid); c.home = sid; if (v) { v.captainName = c.name.split(' ')[0]; c.vesselName = v.name; } }
+    this.save();
   }
   /** Where a crew member could move to: you ferry them, so both ends must be alongside your ship. */
   crewHomes(c) {
@@ -3353,6 +3554,7 @@ class Game {
       if (inp.hit('gravLock')) this.toggleGrav();
       if (inp.hit('claim')) this.claim();
       if (inp.hit('crew')) this.hud.showCrew($('#crewm').hidden);
+      if (inp.hit('comms')) this.hud.showComms($('#commsm').hidden);
       if (inp.hit('assist')) { this.ship.assist = !this.ship.assist; this.hud.toast('Rotation assist ' + (this.ship.assist ? 'on' : 'off')); }
       if (inp.hit('cruise')) this.toggleCruise();
       if (inp.hit('warpUp')) this.setWarp(this.warpIndex + 1);
@@ -3366,7 +3568,7 @@ class Game {
     if (this.sm.cur.paused) return;
     const wasLanded = this.ship.landed;
     this.world.step(dt, this.ship);
-    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt);
+    CrewSim.pay(this, dt); CrewSim.tick(this); Fleet.tick(this, dt); Comms.after(this);
     if (this.target && !this.target.alive) this.target = null;
     if (this.ship.lastImpact) { this.camera.shake = Math.min(8, this.ship.lastImpact / U / 10); this.hud.toast('Hull impact!'); this.ship.lastImpact = 0; this.setWarp(0); }
     if (!wasLanded && this.ship.landed) this.hud.toast(this.atPad() ? 'Touchdown at ' + this.dockColony().name : 'Touchdown');
@@ -3404,7 +3606,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs }))) };
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
@@ -3414,7 +3616,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, Comms };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
