@@ -2164,40 +2164,54 @@ const Contracts = {
    Global things (wages, dividends, offers) already ran everywhere. */
 const Catchup = {
   MAX_STEPS: 400,
-  run(g, quiet) {
+  /** Arriving: the whole gap at once. */
+  run(g, quiet) { const j = this.begin(g, quiet); if (!j) return null; this.slice(g, j, Infinity); return this.finish(g, j); },
+  /** Set up a catch-up job for g.world (null if there is nothing to do). */
+  begin(g, quiet) {
     const w = g.world, from = w.catchFrom, to = w.time; w.catchFrom = null;
     if (from == null || to - from < 60 || !g.ship) return null;
-    const gap = to - from, step = Math.max(300, gap / this.MAX_STEPS), toast = g.hud.toast, save = g.save, notes = [];
-    g.catching = true; g.catchLog = []; g.hud.toast = m => notes.push(m); g.save = () => '';
-    const credits = g.credits, research = g.research, pre = this.snap(g);
+    const gap = to - from, j = { w, from, to, gap, quiet, step: Math.max(300, gap / this.MAX_STEPS), t: from, notes: [], log: [], dc: 0, dr: 0 };
+    j.pre = this.snap(g); return j;
+  },
+  /** Globals only change while a slice runs, so the game you see never runs "catching". */
+  enter(g, j) { j.saved = [g.hud.toast, g.save, g.credits, g.research]; g.catching = true; g.catchLog = j.log; g.hud.toast = m => j.notes.push(m); g.save = () => ''; },
+  exit(g, j) { const [toast, save, c0, r0] = j.saved; g.catching = false; g.catchLog = null; g.hud.toast = toast; g.save = save; g.credits = Math.max(g.credits, 0); j.dc += g.credits - c0; j.dr += g.research - r0; },
+  /** Run steps for up to ms milliseconds. True when the job has reached its end time. */
+  slice(g, j, ms) {
+    const w = j.w, t0 = performance.now(); this.enter(g, j);
     try {
-      for (let t = from + step; t < to + step / 2; t += step) {
+      while (j.t < j.to - j.step / 2 && performance.now() - t0 < ms) {
+        j.t += j.step;
         const ride = w.free.filter(b => b instanceof Assembly && b !== g.ship && !b.parked).map(b => { const par = w.dominant(b.pos); return [b, par, b.pos.x - par.pos.x, b.pos.y - par.pos.y, b.vel.x - par.vel.x, b.vel.y - par.vel.y]; });
-        w.time = Math.min(t, to); w.system.update(w.time); w.updateFields();
+        w.time = Math.min(j.t, j.to); w.system.update(w.time); w.updateFields();
         for (const [b, par, x, y, vx, vy] of ride) { b.pos = { x: par.pos.x + x, y: par.pos.y + y }; b.vel = { x: par.vel.x + vx, y: par.vel.y + vy }; if (b.sleep) { b.sleep.par = par; b.sleep.x = x; b.sleep.y = y; b.sleep.vx = vx; b.sleep.vy = vy; b.sleep.orb = null; } }   // structures ride along with their planet
-        CrewSim.tick(g); Fleet.tick(g, step); Ventures.tick(g, step); Contracts.tick(g, step);
+        CrewSim.tick(g); Fleet.tick(g, j.step); Ventures.tick(g, j.step); Contracts.tick(g, j.step);
       }
-    } finally {
-      w.time = to; w.system.update(to); w.updateFields(); g.catching = false; g.hud.toast = toast; g.save = save; g.credits = Math.max(g.credits, 0);
-    }
-    // captains who are parked at something: put them beside it as it is now
-    const hosts = CrewSim.hosts(g);
-    for (const c of g.roster) { const v = c.veteran && c.vessel && hosts.get(c.vessel), st = c.fs; if (!v || !st || !st.here) continue; const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, leg = st.refuel ? { to: 'fuel' } : B.legs[st.leg % B.legs.length], t = Fleet.resolve(g, c, v, leg.to); if (t) Fleet.jump(g, v, t); }
-    const post = this.snap(g), lines = [];
+    } finally { this.exit(g, j); }
+    return j.t >= j.to - j.step / 2;
+  },
+  finish(g, j) {
+    const w = j.w; w.time = j.to; w.system.update(j.to); w.updateFields();
+    this.enter(g, j);
+    try {   // captains who are parked at something: put them beside it as it is now
+      const hosts = CrewSim.hosts(g);
+      for (const c of g.roster) { const v = c.veteran && c.vessel && hosts.get(c.vessel), st = c.fs; if (!v || !st || !st.here) continue; const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, leg = st.refuel ? { to: 'fuel' } : B.legs[st.leg % B.legs.length], t = Fleet.resolve(g, c, v, leg.to); if (t) Fleet.jump(g, v, t); }
+    } finally { this.exit(g, j); }
+    const pre = j.pre, post = this.snap(g), lines = [], notes = j.notes, gap = j.gap;
     for (const [k, b] of post.co) { const a = pre.co.get(k); if (!a) continue; const d = Math.round(b.fund - a.fund); if (d || b.tier !== a.tier) lines.push(`${k}: treasury ${d >= 0 ? '+' : '−'}$${Math.abs(d).toLocaleString()}${b.tier !== a.tier ? ', grew ' + (b.tier - a.tier) + ' tier' + (b.tier - a.tier > 1 ? 's' : '') : ''}`); }
     if (post.ore - pre.ore > 0.5) lines.push(`your structures here mined ${(post.ore - pre.ore).toFixed(0)} t`);
     if (post.fuel - pre.fuel > 0.5) lines.push(`+${(post.fuel - pre.fuel).toFixed(0)} fuel in tanks here`);
-    if (g.research - research > 0.5) lines.push(`+${(g.research - research).toFixed(0)} research`);
-    if (g.credits !== credits) lines.push(`your credits ${g.credits > credits ? '+' : '−'}$${Math.abs(Math.round(g.credits - credits)).toLocaleString()}`);
-    const n = g.catchLog.length + notes.length, name = (w.system.star && w.system.star.name) || w.system.key;
+    if (j.dr > 0.5) lines.push(`+${j.dr.toFixed(0)} research`);
+    if (Math.round(j.dc)) lines.push(`your credits ${j.dc > 0 ? '+' : '−'}$${Math.abs(Math.round(j.dc)).toLocaleString()}`);
+    const n = j.log.length + notes.length, name = (w.system.star && w.system.star.name) || w.system.key;
     const rep = { gap, name, lines, events: n, notes };
-    if (quiet) { for (const m of notes) Comms.post(g, 'COMMS', `${name}: ${m}`, 'sys'); if (lines.length) Comms.post(g, 'COMMS', `◆ ${name}: ${lines.join(' · ')}.`, 'sys'); g.catchLog = null; g.lastBackground = rep; return rep; }
+    if (j.quiet) { for (const m of notes) Comms.post(g, 'COMMS', `${name}: ${m}`, 'sys'); if (lines.length) Comms.post(g, 'COMMS', `◆ ${name}: ${lines.join(' · ')}.`, 'sys'); g.lastBackground = rep; return rep; }
     if (n || lines.length) {
       for (const m of notes) Comms.post(g, 'COMMS', m, 'sys');
       Comms.post(g, 'COMMS', `◆ While you were away from ${name} (${fmtTime(gap)}): ${lines.length ? lines.join(' · ') : 'quiet'}${n ? ` — ${n} message${n > 1 ? 's' : ''} in the log` : ''}.`, 'sys');
-      toast.call(g.hud, `◆ While you were away (${fmtTime(gap)}): ${lines.length ? lines.slice(0, 2).join(' · ') : n + ' messages'} — see comms`);
+      g.hud.toast(`◆ While you were away (${fmtTime(gap)}): ${lines.length ? lines.slice(0, 2).join(' · ') : n + ' messages'} — see comms`);
     }
-    g.catchLog = null; g.lastCatchup = rep; return rep;
+    g.lastCatchup = rep; return rep;
   },
   snap(g) {
     const co = new Map(); let ore = 0, fuel = 0;
@@ -2208,30 +2222,45 @@ const Catchup = {
 };
 /* ===== 10c5. BACKGROUND ============================================
    Systems you aren't in keep living. Every few real seconds one away system
-   that holds your structures or a company's is loaded into a hidden world,
-   caught up to now (the same Catchup as arriving), and stored again. */
+   that holds your structures or a company's is loaded into a hidden world
+   and caught up to now (the same Catchup as arriving), a few milliseconds
+   per frame so the game never hitches, then stored again. Jumping, saving
+   or warping out finishes a visit in progress first (flush). */
 const Background = {
   EVERY: 20000,   // ms of real time between visits
-  next: 0, turn: 0,
+  BUDGET: 3,      // ms per frame
+  next: 0, turn: 0, job: null,
   systems(g) { const here = g.world.system.key, out = []; for (const [k, n] of g.db.systems) if (k !== here && n.objects.some(o => o.c) && g.galaxy.byKey.has(k)) out.push(k); return out; },
   tick(g, force) {
+    if (this.job) return this.work(g, force ? Infinity : this.BUDGET);
     const now = performance.now(); if (!force && now < this.next) return null; this.next = now + this.EVERY;
     const list = this.systems(g); if (!list.length) return null;
     const key = list[this.turn++ % list.length], n = g.db.systems.get(key);
     if (n.left == null || g.world.time - n.left < 600) return null;
-    return this.visit(g, key);
+    this.job = { key, phase: 'load', db: g.db };   // the system loads this frame; its steps run from the next one
+    return force ? this.work(g, Infinity) : null;
   },
-  visit(g, key) {
-    const real = g.world, sh = new World(g.galaxy, new Events()); sh.time = real.time;
+  /** Do up to ms of the visit in progress. Returns the report when it finishes. */
+  work(g, ms) {
+    const J = this.job, real = g.world;
+    if (J.db !== g.db || J.key === real.system.key) { this.job = null; return null; }   // new game, or you're there now
     let rep = null;
     try {
-      sh.loadSystem(g.galaxy.byKey.get(key)); g.db.apply(sh);
-      g.world = sh; rep = Catchup.run(g, true);
-      g.db.capture(sh, null);
-    } catch (e) { console.warn('background visit failed', key, e); }
+      if (J.phase === 'load') {
+        const sh = new World(g.galaxy, new Events()); sh.time = real.time;
+        sh.loadSystem(g.galaxy.byKey.get(J.key)); g.db.apply(sh); J.sh = sh;
+        g.world = sh; J.c = Catchup.begin(g, true); J.phase = 'run';
+        if (!J.c) { this.job = null; return null; }
+        if (ms !== Infinity) return null;
+      }
+      g.world = J.sh;
+      if (Catchup.slice(g, J.c, ms)) { rep = Catchup.finish(g, J.c); g.db.capture(J.sh, null); this.job = null; }
+    } catch (e) { console.warn('background visit failed', J.key, e); this.job = null; }
     finally { g.world = real; }
     return rep;
   },
+  /** Finish a visit in progress right now (before a jump or a save touches the database). */
+  flush(g) { return this.job ? this.work(g, Infinity) : null; },
 };
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const fmtTime = s => s > 86400 ? (s / 86400).toFixed(1) + ' d' : s > 3600 ? (s / 3600).toFixed(1) + ' h' : s > 60 ? Math.ceil(s / 60) + ' min' : Math.ceil(s) + ' s';
@@ -4218,6 +4247,7 @@ class Game {
     return true;
   }
   jump(star) {
+    Background.flush(this);
     const ok = this.jumpCheck(star); if (ok !== true) { this.hud.toast('Cannot jump: ' + ok); return false; }
     const s = this.ship, d = Galaxy.dist(star, this.world.system.rec);
     s.drainFuel(this.jumpFuel(d));
@@ -4252,6 +4282,7 @@ class Game {
   repair() { for (const m of this.ship.list) { const need = m.stats.hp - m.hp; if (need <= 0) continue; const can = Math.min(need, this.credits / CFG.REPAIR_PRICE); m.hp += can; this.credits = Math.max(0, this.credits - can * CFG.REPAIR_PRICE); if (can < need) break; } this.hud.renderDock(); this.save(); }
   /** Land at a colony in this system, or go home if there is none. */
   goToNearestColony() {
+    Background.flush(this);
     let col = this.world.system.colonies[0];
     if (!col) { this.db.capture(this.world, this.ship); this.renderer.vec.clear(); this.world.loadSystem(this.galaxy.home); this.db.apply(this.world); this.world.add(this.ship); col = this.world.system.colonies[0]; }
     this.placeOnPad(col);
@@ -4338,6 +4369,7 @@ class Game {
   }
   save() {
     if (!this.started) return '';
+    Background.flush(this);
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
