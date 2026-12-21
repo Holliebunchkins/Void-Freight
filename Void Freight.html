@@ -1547,10 +1547,20 @@ const CrewSim = {
   make(seed, id) {
     const R = Art.rng(seed), keys = Object.keys(ROLES), role = keys[R() * keys.length | 0], skills = {}, xp = {};
     ROLES[role].jobs.forEach((j, i) => { skills[j] = i === 0 ? Math.min(3, Math.pow(R(), 1.8) * 4 | 0) : (R() < 0.5 ? 1 : 0); xp[j] = 0; });
-    return { id, name: this.first[R() * this.first.length | 0] + ' ' + this.last[R() * this.last.length | 0], role, skills, xp, job: ROLES[role].jobs[0] };
+    return { id, uid: this.tagOf(id), name: this.first[R() * this.first.length | 0] + ' ' + this.last[R() * this.last.length | 0], role, skills, xp, job: ROLES[role].jobs[0] };
   },
+  /** A short unique ID: a hash of where and when someone joined. Names can repeat; IDs don't. */
+  tagOf(s) { return (hashString('uid:' + s) % 1679616).toString(36).toUpperCase().padStart(4, '0'); },
+  stamp(g, c, place, t) {
+    const taken = new Set([...g.roster, ...(g.rescued || [])].filter(k => k !== c).map(k => k.uid));
+    let u = this.tagOf(place + '@' + Math.floor(t)), n = 0; while (taken.has(u) && n < 50) u = this.tagOf(place + '@' + Math.floor(t) + '#' + ++n);
+    c.uid = u; return c;
+  },
+  /** "Sy Reyes #K7Q2" */
+  label(c) { return c.name + (c.uid ? ' #' + c.uid : ''); },
   /** Older saves stored one skill (1-5 stars) and a flat wage: convert to per-job levels. */
   upgrade(c) {
+    if (!c.uid) c.uid = this.tagOf(c.id || c.name);
     if (c.skills) return c;
     const R = ROLES[c.role] || { jobs: ['repair'] }; c.skills = {}; c.xp = {};
     for (const j of R.jobs) { c.skills[j] = 0; c.xp[j] = 0; }
@@ -1583,7 +1593,7 @@ const CrewSim = {
       const tuned = new Map();
       for (let i = 0; i < n; i++) crew.forEach((c, k) => {
         const job = JOBS[c.job] || JOBS.idle, parts = tendParts(job.key), pn = parts.map(p => p.name).join(' or ');
-        const why = !g.paid && !c.veteran && !c.employer ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard'
+        const why = (c.employer ? Ventures.unpaid(g, c.employer) : !g.paid && !c.veteran) ? 'unpaid — standing by' : k >= berths ? 'no bunk aboard'
           : parts.length && !slots[job.key] ? `needs a ${pn} aboard`
           : parts.length && !seat.get(c) ? `every ${pn} is already crewed`
           : job.run(a, c, dt, g, 0.6 + 0.2 * this.lvl(c, job.key));
@@ -1650,11 +1660,11 @@ const moveOre = (from, to) => { let n = 0; for (const k of ['iron', 'ice', 'plat
 defAction({ key: 'follow', run: () => false, why: () => 'escorting you' });
 /** Fill the vessel's tanks: from the base's tanks if it has fuel, else bought at a colony with your credits. */
 defAction({ key: 'refuel', why: (c, t) => 'refuelling at ' + t.name, run(g, c, v, t) {
-  const room = v.spec.fuelCap - v.fuel, who = c.name.split(' ')[0]; if (room < 0.5) { c.fwhy = 'tanks full'; return true; }
+  const room = v.spec.fuelCap - v.fuel, who = Comms.handle(g, c); if (room < 0.5) { c.fwhy = 'tanks full'; return true; }
   if (t.colony) {
-    const amt = Math.min(room, g.credits / CFG.FUEL_PRICE); if (amt < 0.5) { c.fwhy = `can't afford fuel at ${t.name}`; return false; }
-    const cost = Math.ceil(amt * CFG.FUEL_PRICE); v.addFuel(amt); g.credits = Math.max(0, g.credits - cost); c.ledger.fuelBought = (c.ledger.fuelBought || 0) + cost;
-    Comms.post(g, who, `Topped up at ${t.name}: ${amt | 0} fuel for $${cost}.`, 'crew'); c.fwhy = `refuelled at ${t.name}`; return true;
+    const amt = Math.min(room, Math.max(g.credits, VENTURES[c.goal] ? Ventures.fund(c) : 0) / CFG.FUEL_PRICE); if (amt < 0.5) { c.fwhy = `can't afford fuel at ${t.name}`; return false; }
+    const cost = Math.ceil(amt * CFG.FUEL_PRICE), co = VENTURES[c.goal] && Ventures.spend(c, cost); v.addFuel(amt); if (!co) g.credits = Math.max(0, g.credits - cost); c.ledger.fuelBought = (c.ledger.fuelBought || 0) + cost;
+    Comms.post(g, who, `Topped up at ${t.name}: ${amt | 0} fuel for $${cost}` + (co ? ` (paid by ${Ventures.company(c)}).` : ' (on your account).'), 'crew'); c.fwhy = `refuelled at ${t.name}`; return true;
   }
   const amt = Math.min(room, t.fuel); if (amt < 0.5) { c.fwhy = `${t.name} has no fuel`; return true; }
   t.drainFuel(amt); v.addFuel(amt); Comms.post(g, who, `Topped up from ${t.name}'s tanks: ${amt | 0} fuel.`, 'crew'); c.fwhy = `refuelled at ${t.name}`; return true;
@@ -1664,8 +1674,9 @@ defAction({ key: 'givefuel', why: () => 'fuelling your ship', run(g, c, v) {
   const s = g.ship, room = s.spec.fuelCap - s.fuel, spare = v.fuel - v.spec.fuelCap * CFG.FLEET_RESERVE;
   if (spare < 0.5) return true;   // empty: go fetch more
   if (room < 0.5) { c.fwhy = 'alongside with fuel · your tanks are full'; return false; }
-  const n = Math.min(room, spare); v.drainFuel(n); s.addFuel(n); c.ledger.given = (c.ledger.given || 0) + n;
-  Comms.post(g, c.name.split(' ')[0], `Fuel transferred: ${n | 0} into your tanks.`, 'crew'); g.hud.toast(`${c.name} fuelled your ship +${n | 0}`); return v.fuel - v.spec.fuelCap * CFG.FLEET_RESERVE < 0.5;
+  const n = Math.min(room, spare), price = VENTURES[c.goal] ? Math.ceil(n * CFG.FUEL_PRICE * 0.8) : 0; v.drainFuel(n); s.addFuel(n); c.ledger.given = (c.ledger.given || 0) + n;
+  if (price) { const pay = Math.min(price, Math.floor(g.credits)); g.credits -= pay; Ventures.earn(c, pay, 'fuel to you'); }
+  Comms.post(g, Comms.handle(g, c), `Fuel transferred: ${n | 0} into your tanks` + (price ? ` — $${price}, 20% under the spaceport price.` : '.'), 'crew'); g.hud.toast(`${c.name} fuelled your ship +${n | 0}` + (price ? ` −$${price}` : '')); return v.fuel - v.spec.fuelCap * CFG.FLEET_RESERVE < 0.5;
 } });
 defAction({ key: 'wait', run: (g, c) => { c.ledger.days = (c.ledger.days || 0); return false; }, why: (c, t) => 'keeping station at ' + t.name });
 defAction({ key: 'mine', run(g, c, v, t, dt) {
@@ -1679,8 +1690,8 @@ defAction({ key: 'load', run(g, c, v, t) { const n = moveOre(t, v); c.fwhy = n ?
 defAction({ key: 'sell', run(g, c, v, t) {
   const col = t.colony, bonus = (1 + col.level * 0.05) * (Ventures.perk(c, 'office') ? 1.15 : 1); let earned = 0, delivered = 0;
   for (const k of ['iron', 'ice', 'plat']) { const n = v.takeOre(k); earned += n * CFG.PRICES[k] * col.mult[k] * bonus; if (k !== 'plat') delivered += n; }
-  col.deliver(delivered); earned = Math.floor(earned); g.credits += earned; c.ledger.sold = (c.ledger.sold || 0) + earned;
-  if (earned) g.hud.toast(`${c.name}'s trading run: sold at ${col.name} +$${earned}`); c.fwhy = `sold at ${col.name}`; return true;
+  col.deliver(delivered); earned = Math.floor(earned); const keep = VENTURES[c.goal] ? Math.floor(earned * Ventures.CUT) : 0; g.credits += earned - keep; if (keep) Ventures.earn(c, keep, 'trade'); c.ledger.sold = (c.ledger.sold || 0) + earned;
+  if (earned) g.hud.toast(`${c.name}'s trading run: sold at ${col.name} +$${earned - keep} to you` + (keep ? `, $${keep} to ${Ventures.company(c)}` : '')); c.fwhy = `sold at ${col.name}`; return true;
 } });
 
 const Fleet = {
@@ -1739,7 +1750,7 @@ const Fleet = {
       if (!v) { c.fwhy = 'away with ' + (c.vesselName || 'their vessel'); continue; }
       c.vesselName = v.name; v.captain = c.id;
       if (!v.hasHelm) { c.fwhy = `${v.name} has no cockpit`; continue; }
-      const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, st = c.fs || (c.fs = { leg: 0, eta: null }), cap = v.spec.fuelCap, who = c.name.split(' ')[0];
+      const B = BEHAVIORS[c.behavior] || BEHAVIORS.escort, st = c.fs || (c.fs = { leg: 0, eta: null }), cap = v.spec.fuelCap, who = Comms.handle(g, c);
       let leg = B.legs[st.leg % B.legs.length];
       if (st.tender != null) {   // out of fuel: a tender from the nearest colony is on its way
         if (g.world.time < st.tender) { c.fwhy = `out of fuel · tender arrives in ${fmtTime(st.tender - g.world.time)}`; this.idle(v); continue; }
@@ -1760,7 +1771,7 @@ const Fleet = {
       if (st.here && !v.sleep && V.dist(v.pos, t.pos) - (t.boundR || 0) > 10) here = st.here = false;   // drifted off: fly back
       if (!here && v.sleep) {   // off-screen: the leg takes time on the clock
         if (st.eta == null) { st.dist = V.dist(v.pos, t.pos); st.eta = g.world.time + st.dist / (this.SPEED * (Ventures.perk(c, 'fast') ? 2 : 1)) + 30; }
-        if (g.world.time >= st.eta) { v.drainFuel(Math.min(v.fuel, (st.dist || 0) * CFG.FLEET_FUEL_PER_KM)); this.jump(g, v, t); here = true; } else { c.fwhy = `en route to ${t.name} · ${fmtTime(st.eta - g.world.time)}`; continue; }
+        if (g.world.time >= st.eta) { v.drainFuel(Math.min(v.fuel, (st.dist || 0) * CFG.FLEET_FUEL_PER_KM)); this.jump(g, v, t); here = true; if (c.goal === 'racing' && c.venture) Ventures.earn(c, 60 + (st.dist || 0) * 0.05, 'race purse'); } else { c.fwhy = `en route to ${t.name} · ${fmtTime(st.eta - g.world.time)}`; continue; }
       }
       if (!here && v.fuel < 0.01) { st.tender = g.world.time + CFG.TENDER_TIME; Comms.post(g, who, `${v.name} is dry. Calling a fuel tender from the nearest colony — about ${fmtTime(CFG.TENDER_TIME)}, double the usual price.`, 'crew'); c.fwhy = `${v.name} is out of fuel`; this.idle(v); continue; }
       if (!here) { this.fly(g, v, t, dt); c.fwhy = `${leg.do === 'follow' ? 'catching up with you' : 'flying to ' + t.name} · ${fmtDist(V.dist(v.pos, t.pos))}`; st.eta = null; continue; }
@@ -1775,11 +1786,19 @@ const Fleet = {
    (their ledger: tonnes mined, $ traded, fuel delivered, days on duty)
    unlocks TIERS, and at each tier they act on their own: buy their own
    ship, fit out their vessel, found an outpost, start a passive business.
-   They pay from their own savings — it never costs you credits.
+   Each company has its own TREASURY: it starts with the veteran's savings,
+   earns from the company's own business, pays its staff, its refits and its
+   fuel, and sends you dividends when it's flush. You can invest in it.
    Open-ended: defVenture({ goal, name, tiers: [{ at, name, run(g, c, v) }] }). */
 const VENTURES = {}, defVenture = x => (VENTURES[x.goal] = x);
 const Ventures = {
   SHIP_AFTER: 86400,   // a veteran left without a vessel for a game day buys their own
+  SAVINGS: 10000, SHIP_COST: 3500, CUT: 0.3, RESERVE: 20000, PAYOUT: 0.25,   // treasury: start, own ship, company share of its vessel's sales, dividend policy
+  /** Money in and out of a company's treasury, with running totals. */
+  earn(c, n, why) { const s = this.st(c); if (s.fund == null) s.fund = this.SAVINGS; s.fund += n; s.earned = (s.earned || 0) + n; s.lastIn = why; },
+  spend(c, n) { const s = this.st(c); if (s.fund == null) s.fund = this.SAVINGS; if (s.fund < n) return false; s.fund -= n; s.spent = (s.spent || 0) + n; return true; },
+  fund(c) { const s = this.st(c); if (s.fund == null) s.fund = this.SAVINGS; return s.fund; },
+  unpaid(g, id) { const b = g.roster.find(k => k.id === id); return !!(b && b.venture && b.venture.broke); },
   CMD: { miner: 'mine', hauler: 'haul ore', tanker: 'bring me fuel', escort: 'escort me', station: 'keep station' },
   st(c) { return c.venture || (c.venture = { tier: 0, perks: {} }); },
   perk(c, k) { return !!(c && c.venture && c.venture.perks && c.venture.perks[k]); },
@@ -1790,9 +1809,9 @@ const Ventures = {
   fmt(c, n) { const G = GOALS[c.goal] || {}; return G.ledger === 'sold' ? '$' + Math.round(n) : G.ledger === 'days' ? n.toFixed(1) + ' days' : Math.round(n) + ' ' + (G.ledger === 'given' ? 'fuel' : 't'); },
   line(c) {
     const V = VENTURES[c.goal]; if (!V) return ''; const s = this.st(c), nx = V.tiers[s.tier];
-    return `${this.company(c)} · tier ${s.tier}/${V.tiers.length}` + (nx ? ` · next: ${nx.name} at ${this.fmt(c, nx.at)} (${this.fmt(c, this.metric(c))} so far)` : ' · fully grown');
+    return `${this.company(c)} · treasury $${Math.floor(this.fund(c)).toLocaleString()}${s.broke ? ' (BROKE — staff standing by)' : ''} · tier ${s.tier}/${V.tiers.length}` + (nx ? ` · next: ${nx.name} at ${this.fmt(c, nx.at)} and $${(nx.cost || 0).toLocaleString()} (${this.fmt(c, this.metric(c))} so far)` : ' · fully grown');
   },
-  say(g, c, t) { Comms.post(g, c.name.split(' ')[0], t, 'crew'); },
+  say(g, c, t) { Comms.post(g, Comms.handle(g, c), t, 'crew'); },
   /** Fit modules onto a structure, touching it. Engines go aft with clear space behind them. */
   grow(a, key, n = 1) {
     const C = MODS[key]; if (!C || !a) return 0; let k = 0;
@@ -1843,11 +1862,11 @@ const Ventures = {
       const [where, job] = key.split(':'), a = this.hostOf(g, c, where); if (!a) continue;
       const have = g.roster.filter(k => k.employer === c.id && k.home === a.sid && k.job === job).length;
       for (let i = have; i < n; i++) {
+        if (!now && !this.spend(c, 600)) break;   // replacements cost a signing fee; tiers prepay theirs
         s.hires = (s.hires || 0) + 1; const id = c.id + ':staff:' + s.hires, k = CrewSim.make(hashString(g.seedText + id), id), role = this.JOB_ROLE[job];
-        for (let q = 1; q < 12 && [...g.roster, ...(g.rescued || [])].some(x => x.name === k.name); q++) k.name = CrewSim.make(hashString(g.seedText + id + q), id).name;   // no two people share a full name
         if (role && ROLES[role]) { k.role = role; k.skills = {}; k.xp = {}; ROLES[role].jobs.forEach((j, q) => { k.skills[j] = q === 0 ? 1 + (hashString(id) % 2) : 0; k.xp[j] = 0; }); }
         if (k.skills[job] == null) { k.skills[job] = 0; k.xp[job] = 0; }
-        Object.assign(k, { job, home: a.sid, homeName: a.name, sys: g.world.system.key, employer: c.id }); g.roster.push(k); hired++;
+        Object.assign(k, { job, home: a.sid, homeName: a.name, sys: g.world.system.key, employer: c.id }); CrewSim.stamp(g, k, a.sid, g.world.time); g.roster.push(k); hired++;
         const parts = tendParts(job); if (parts.length) { const slots = a.list.filter(m => m.stats.tend === job).reduce((t, m) => t + (m.stats.slots || 1), 0), need = g.roster.filter(x => x.home === a.sid && x.job === job).length; if (need > slots) this.grow(a, parts[0].key, 1); }
         if (job === 'mine' && a.spec.oreCap < 10) this.grow(a, 'cargo', 1);   // miners need somewhere to put it
         if (job === 'refine' && a.spec.fuelCap < 20) this.grow(a, 'fuel', 1);
@@ -1858,6 +1877,7 @@ const Ventures = {
   },
   /** Left without a vessel too long: they buy a ship of their own and get to work. */
   ownShip(g, c) {
+    if (!this.spend(c, this.SHIP_COST)) { const s = this.st(c); if (s.toldShip !== Math.floor(g.world.time / 86400)) { s.toldShip = Math.floor(g.world.time / 86400); this.say(g, c, `I'd buy my own ship, but ${this.company(c)} only has $${Math.floor(this.fund(c))} of the $${this.SHIP_COST} it costs.`); } return; }
     const v = Assembly.starter(), col = g.world.system.colonies.slice().sort((a, b) => V.dist(a.padPos, g.ship.pos) - V.dist(b.padPos, g.ship.pos))[0];
     const ref = col ? { pos: { x: col.padPos.x + col.normal.x * 80, y: col.padPos.y + col.normal.y * 80 } } : g.ship;
     this.claimNew(g, v, c.name.split(' ')[0] + "'s " + (VENTURES[c.goal] ? VENTURES[c.goal].ship : 'Ship'), this.clear(g, ref, 0, 60));
@@ -1872,20 +1892,39 @@ const Ventures = {
       if (!c.veteran) continue;
       const s = this.st(c), G = GOALS[c.goal], V = VENTURES[c.goal]; c.told = c.told || {};
       // no ship: wait a day, then buy one
-      if (!c.vessel) { if (s.idleSince == null) s.idleSince = g.world.time; if (g.world.time - s.idleSince > this.SHIP_AFTER && c.home === 'ship' && g.world.system.colonies.length) { s.idleSince = null; this.ownShip(g, c); } }
+      if (!c.vessel) { if (s.idleSince == null) s.idleSince = g.world.time; if (g.world.time - s.idleSince > this.SHIP_AFTER && c.home === 'ship' && g.world.system.colonies.length) { this.ownShip(g, c); if (c.vessel) s.idleSince = null; } }
       else s.idleSince = null;
       const v = c.vessel && hosts.get(c.vessel);
       // the goal pulls: when set to other work, ask (once a game day) to go back to it
       if (G && v && c.behavior !== G.behavior && c.told.goalAsk !== day) { c.told.goalAsk = day; this.say(g, c, `When you can spare me, I'd like to get back to my goal (${G.name.toLowerCase()}) — just say "${c.name.split(' ')[0]}, ${this.CMD[G.behavior] || G.behavior}".`); }
       // tiers: the venture grows by itself
       const nx = V && V.tiers[s.tier];
-      if (nx && this.metric(c) >= nx.at) {
+      if (nx && this.metric(c) >= nx.at && this.fund(c) < (nx.cost || 0)) { if (c.told.tierCash !== day) { c.told.tierCash = day; this.say(g, c, `${this.company(c)} is ready for the next step (${nx.name.toLowerCase()}), but we're saving up: $${Math.floor(this.fund(c)).toLocaleString()} of $${nx.cost.toLocaleString()}.`); } }
+      else if (nx && this.metric(c) >= nx.at) {
         const ok = nx.run(g, c, v);
-        if (ok !== false) { s.tier++; g.hud.toast(`◆ ${this.company(c)} grows: ${nx.name}`); g.save(); }
+        if (ok !== false) { this.spend(c, nx.cost || 0); s.tier++; g.hud.toast(`◆ ${this.company(c)} grows: ${nx.name} (−$${(nx.cost || 0).toLocaleString()} from its treasury)`); g.save(); }
         else if (c.told.tierWait !== day) { c.told.tierWait = day; this.say(g, c, `Ready to expand ${this.company(c)} (${nx.name.toLowerCase()}), but I need a vessel to do it.`); }
       }
     }
     for (const c of g.roster) if (c.veteran && c.venture && c.venture.staff) this.ensure(g, c, false);   // replace anyone who left (or was poached)
+    // the treasury: staff wages out; the company's own business in; dividends to you when it's flush
+    for (const c of g.roster) {
+      if (!c.veteran || !c.venture) continue; const s = c.venture, ph1 = dt / 3600, staff = g.roster.filter(k => k.employer === c.id), h = s.hq && g.world.free.find(b => b.sid === s.hq && b.alive);
+      const wages = staff.reduce((t, k) => t + CrewSim.wage(k), 0) * ph1;
+      if (wages > 0) { if (this.fund(c) >= wages) { this.spend(c, wages); if (s.broke) { s.broke = false; this.say(g, c, `${this.company(c)} can pay its people again. Back to work, everyone.`); } } else if (!s.broke) { s.broke = true; this.say(g, c, `${this.company(c)} is out of money — my staff are standing by until we earn some. (You can invest from the CREW screen.)`); } }
+      const working = j => staff.filter(k => k.job === j && k.state === 'working').length;
+      if (c.goal === 'colony') this.earn(c, working('research') * 15 * ph1, 'research grants');
+      if (c.goal === 'shipyard') this.earn(c, staff.filter(k => k.job === 'repair').length * 25 * ph1, 'repair contracts');
+      const col = g.world.system.colonies[0];
+      if (h && col && (c.goal === 'mining-co' || c.goal === 'fuel-depot') && h.spec.oreCap > 0 && h.oreTotal > h.spec.oreCap * 0.8 && c.goal === 'mining-co') {   // company freight sells half the HQ's ore
+        let n = 0; for (const k of ['iron', 'ice', 'plat']) { const q = h.oreTotals()[k] * 0.5; if (q > 0) { let left = q; for (const m of h.storage) { const t = Math.min(left, m.ore[k]); m.ore[k] -= t; left -= t; } n += q * CFG.PRICES[k] * (col.mult ? col.mult[k] : 1); } }
+        if (n) { this.earn(c, n, 'ore sales'); this.say(g, c, `Company freight sold half of ${h.name}'s ore: +$${Math.floor(n)} to the treasury.`); }
+      }
+      if (h && c.goal === 'fuel-depot' && h.spec.fuelCap > 0 && h.fuel > h.spec.fuelCap * 0.8) { const n = h.fuel * 0.3; h.drainFuel(n); this.earn(c, n * CFG.FUEL_PRICE * 0.6, 'fuel sales'); }
+      if (s.perks && s.perks.dividendH) { const d = Math.min(this.fund(c), s.perks.dividendH * ph1); if (d > 0 && this.spend(c, d)) { g.credits += d; c.ledger.dividends = (c.ledger.dividends || 0) + d; } }
+      const dd = Math.floor(g.world.time / 86400);   // daily: a share of everything above the reserve comes to you
+      if (s.payDay !== dd) { s.payDay = dd; const extra = this.fund(c) - this.RESERVE; if (extra > 100) { const d = Math.floor(extra * this.PAYOUT); this.spend(c, d); g.credits += d; c.ledger.dividends = (c.ledger.dividends || 0) + d; this.say(g, c, `Dividend from ${this.company(c)}: $${d.toLocaleString()} to you, partner.`); } }
+    }
     // passive businesses (older saves) and the shipyard's mechanics
     const ph = dt / 3600;
     for (const c of g.roster) {
@@ -1893,45 +1932,45 @@ const Ventures = {
       if (P.fuelH && h) h.addFuel(P.fuelH * ph);
       if (P.oreH && h) { h.addOre('iron', P.oreH * ph * 0.7); h.addOre('ice', P.oreH * ph * 0.3); }
       if (P.researchH) g.research += P.researchH * ph;
-      if (P.dividendH) { g.credits += P.dividendH * ph; c.ledger.dividends = (c.ledger.dividends || 0) + P.dividendH * ph; }
+
       if (P.buildDisc && h && V.dist(h.pos, g.ship.pos) < CFG.BUILD_RANGE) { const mech = g.roster.filter(k => k.employer === c.id && k.home === h.sid && k.job === 'repair'); let left = mech.reduce((t, k) => t + 30 * (0.6 + 0.2 * CrewSim.lvl(k, 'repair')), 0) * ph; for (const m of g.ship.list) { const n = Math.min(left, m.stats.hp - m.hp); if (n > 0) { m.hp += n; left -= n; } if (left <= 0) break; } }   // alongside the yard: its mechanics fix your ship, free
       if (P.fieldRepair && c.behavior === 'escort') { const v = hosts.get(c.vessel); if (v && V.dist(v.pos, g.ship.pos) < 5) { let left = P.fieldRepair * ph; for (const m of g.ship.list) { const n = Math.min(left, m.stats.hp - m.hp); if (n > 0) { m.hp += n; left -= n; } if (left <= 0) break; } } }
     }
   },
 };
-const vesselGrow = (keys) => (g, c, v) => { if (!v) return false; for (const [k, n] of keys) Ventures.grow(v, k, n); Ventures.say(g, c, `Fitted ${v.name} with ${keys.map(([k, n]) => n + '× ' + MODS[k].stats.name).join(' and ')} — my own money.`); };
+const vesselGrow = (keys) => (g, c, v) => { if (!v) return false; for (const [k, n] of keys) Ventures.grow(v, k, n); Ventures.say(g, c, `Fitted ${v.name} with ${keys.map(([k, n]) => n + '× ' + MODS[k].stats.name).join(' and ')}, paid from the company treasury.`); };
 const perk = (o, msg) => (g, c) => { Object.assign(Ventures.st(c).perks, o); Ventures.say(g, c, msg(c)); };
 defVenture({ goal: 'mining-co', name: 'Mining Co.', ship: 'Prospector', tiers: [
-  { at: 40, name: 'Bigger hold', run: vesselGrow([['cargo', 2]]) },
-  { at: 150, name: 'Company HQ', run: (g, c) => { const h = Ventures.hq(g, c, 'hull,0,0;cargo,1,0;cargo,-1,0;cargo,0,-1;bunk,0,1'); c.base = h.sid; } },
-  { at: 400, name: 'Second laser', run: vesselGrow([['laser', 1], ['cargo', 1]]) },
-  { at: 1000, name: 'Company mining crews', run: (g, c) => { Ventures.hq(g, c); Ventures.hire(g, c, 'hq', 'mine', 2); Ventures.say(g, c, `${Ventures.company(c)} has its own mining crew at HQ now. The ore piles up there for you.`); } },
+  { at: 40, cost: 500, name: 'Bigger hold', run: vesselGrow([['cargo', 2]]) },
+  { at: 150, cost: 3000, name: 'Company HQ', run: (g, c) => { const h = Ventures.hq(g, c, 'hull,0,0;cargo,1,0;cargo,-1,0;cargo,0,-1;bunk,0,1'); c.base = h.sid; } },
+  { at: 400, cost: 1500, name: 'Second laser', run: vesselGrow([['laser', 1], ['cargo', 1]]) },
+  { at: 1000, cost: 4000, name: 'Company mining crews', run: (g, c) => { Ventures.hq(g, c); Ventures.hire(g, c, 'hq', 'mine', 2); Ventures.say(g, c, `${Ventures.company(c)} has its own mining crew at HQ now. The ore piles up there for you.`); } },
 ] });
 defVenture({ goal: 'trading-co', name: 'Trading House', ship: 'Merchant', tiers: [
-  { at: 1500, name: 'Bigger hold', run: vesselGrow([['cargo', 2]]) },
-  { at: 6000, name: 'Trade office', run: (g, c) => { Object.assign(Ventures.st(c).perks, { office: 1 }); Ventures.hire(g, c, 'vessel', 'engines', 1); Ventures.say(g, c, `Opened a trade office: my runs fetch 15% more from now on. Took on another engineer, too.`); } },
-  { at: 20000, name: 'Heavy freighter refit', run: vesselGrow([['cargo', 2], ['engine', 1]]) },
-  { at: 60000, name: 'Trading dividends', run: perk({ dividendH: 40 }, c => `${Ventures.company(c)} is turning a profit. I'll send you $40 an hour, partner.`) },
+  { at: 1500, cost: 500, name: 'Bigger hold', run: vesselGrow([['cargo', 2]]) },
+  { at: 6000, cost: 3000, name: 'Trade office', run: (g, c) => { Object.assign(Ventures.st(c).perks, { office: 1 }); Ventures.hire(g, c, 'vessel', 'engines', 1); Ventures.say(g, c, `Opened a trade office: my runs fetch 15% more from now on. Took on another engineer, too.`); } },
+  { at: 20000, cost: 2000, name: 'Heavy freighter refit', run: vesselGrow([['cargo', 2], ['engine', 1]]) },
+  { at: 60000, cost: 0, name: 'Trading dividends', run: perk({ dividendH: 40 }, c => `${Ventures.company(c)} is turning a profit. I'll send you $40 an hour, partner.`) },
 ] });
 defVenture({ goal: 'fuel-depot', name: 'Fuel Depot', ship: 'Tanker', tiers: [
-  { at: 200, name: 'Extra tanks', run: vesselGrow([['fuel', 2]]) },
-  { at: 800, name: 'Depot station', run: (g, c) => { const h = Ventures.hq(g, c, 'hull,0,0;fuel,1,0;fuel,-1,0;refinery,0,-1;bunk,0,1;cargo,0,2;laser,0,3'); c.base = h.sid; Ventures.hire(g, c, 'hq', 'mine', 1); Ventures.hire(g, c, 'hq', 'refine', 1); Ventures.say(g, c, `The depot's crewed: one mines ice and ore, one refines it into fuel. My tanker fills up there — and so can you.`); } },
-  { at: 2500, name: 'Depot expansion', run: (g, c) => { Ventures.grow(Ventures.hq(g, c), 'fuel', 2); Ventures.hire(g, c, 'hq', 'mine', 2); Ventures.hire(g, c, 'hq', 'refine', 2); Ventures.say(g, c, `Depot expanded: two more tanks and twice the crew.`); } },
+  { at: 200, cost: 400, name: 'Extra tanks', run: vesselGrow([['fuel', 2]]) },
+  { at: 800, cost: 4000, name: 'Depot station', run: (g, c) => { const h = Ventures.hq(g, c, 'hull,0,0;fuel,1,0;fuel,-1,0;refinery,0,-1;bunk,0,1;cargo,0,2;laser,0,3'); c.base = h.sid; Ventures.hire(g, c, 'hq', 'mine', 1); Ventures.hire(g, c, 'hq', 'refine', 1); Ventures.say(g, c, `The depot's crewed: one mines ice and ore, one refines it into fuel. My tanker fills up there — and so can you.`); } },
+  { at: 2500, cost: 3000, name: 'Depot expansion', run: (g, c) => { Ventures.grow(Ventures.hq(g, c), 'fuel', 2); Ventures.hire(g, c, 'hq', 'mine', 2); Ventures.hire(g, c, 'hq', 'refine', 2); Ventures.say(g, c, `Depot expanded: two more tanks and twice the crew.`); } },
 ] });
 defVenture({ goal: 'shipyard', name: 'Shipworks', ship: 'Yard Tug', tiers: [
-  { at: 0.5, name: 'Tuned escort', run: vesselGrow([['engine', 1], ['rcs', 1]]) },
-  { at: 2, name: 'Field repairs', run: perk({ fieldRepair: 40 }, c => `I can patch your hull while I'm escorting you — about 40 hp an hour, no charge.`) },
-  { at: 5, name: 'Shipyard', run: (g, c) => { Ventures.hq(g, c, 'hull,0,0;hull,1,0;hull,-1,0;cargo,0,1;bunk,1,1;bunk,-1,1'); Ventures.st(c).perks.buildDisc = 0.1; Ventures.hire(g, c, 'hq', 'repair', 2); Ventures.say(g, c, `${Ventures.company(c)} is open, with two mechanics. You get 10% off every part you build, and free repairs while you're alongside the yard.`); } },
+  { at: 0.5, cost: 600, name: 'Tuned escort', run: vesselGrow([['engine', 1], ['rcs', 1]]) },
+  { at: 2, cost: 1000, name: 'Field repairs', run: perk({ fieldRepair: 40 }, c => `I can patch your hull while I'm escorting you — about 40 hp an hour, no charge.`) },
+  { at: 5, cost: 6000, name: 'Shipyard', run: (g, c) => { Ventures.hq(g, c, 'hull,0,0;hull,1,0;hull,-1,0;cargo,0,1;bunk,1,1;bunk,-1,1'); Ventures.st(c).perks.buildDisc = 0.1; Ventures.hire(g, c, 'hq', 'repair', 2); Ventures.say(g, c, `${Ventures.company(c)} is open, with two mechanics. You get 10% off every part you build, and free repairs while you're alongside the yard.`); } },
 ] });
 defVenture({ goal: 'colony', name: 'Research Colony', ship: 'Survey Ship', tiers: [
-  { at: 0.5, name: 'Field lab', run: (g, c, v) => { const b = g.world.free.find(x => x.sid === c.base && x.alive) || v; if (!b) return false; Ventures.grow(b, 'lab', 1); Ventures.say(g, c, `Built a Research Lab on ${b.name}. Put a scientist in it.`); } },
-  { at: 2, name: 'Research station', run: (g, c) => { if (!Ventures.hostOf(g, c, 'base')) return false; Ventures.hire(g, c, 'base', 'research', 2); Ventures.say(g, c, `Two of my scientists are working the lab now. Their points go straight to you.`); } },
-  { at: 5, name: 'Settlement', run: (g, c) => { const h = Ventures.hq(g, c, 'hull,0,0;lab,1,0;lab,-1,0;bunk,0,1;window,0,-1'); c.base = h.sid; Ventures.hire(g, c, 'hq', 'research', 4); Ventures.say(g, c, `${h.name} has its first settlers: four scientists in two labs.`); } },
+  { at: 0.5, cost: 800, name: 'Field lab', run: (g, c, v) => { const b = g.world.free.find(x => x.sid === c.base && x.alive) || v; if (!b) return false; Ventures.grow(b, 'lab', 1); Ventures.say(g, c, `Built a Research Lab on ${b.name}. Put a scientist in it.`); } },
+  { at: 2, cost: 2000, name: 'Research station', run: (g, c) => { if (!Ventures.hostOf(g, c, 'base')) return false; Ventures.hire(g, c, 'base', 'research', 2); Ventures.say(g, c, `Two of my scientists are working the lab now. Their points go straight to you.`); } },
+  { at: 5, cost: 6000, name: 'Settlement', run: (g, c) => { const h = Ventures.hq(g, c, 'hull,0,0;lab,1,0;lab,-1,0;bunk,0,1;window,0,-1'); c.base = h.sid; Ventures.hire(g, c, 'hq', 'research', 4); Ventures.say(g, c, `${h.name} has its first settlers: four scientists in two labs.`); } },
 ] });
 defVenture({ goal: 'racing', name: 'Racing Team', ship: 'Racer', tiers: [
-  { at: 0.5, name: 'More engines', run: vesselGrow([['engine', 2]]) },
-  { at: 2, name: 'Agility refit', run: vesselGrow([['rcs', 2], ['gyro', 1]]) },
-  { at: 5, name: 'Fastest ship in the system', run: perk({ fast: 1 }, c => `Record run done. My trips take half the time now.`) },
+  { at: 0.5, cost: 700, name: 'More engines', run: vesselGrow([['engine', 2]]) },
+  { at: 2, cost: 900, name: 'Agility refit', run: vesselGrow([['rcs', 2], ['gyro', 1]]) },
+  { at: 5, cost: 1500, name: 'Fastest ship in the system', run: perk({ fast: 1 }, c => `Record run done. My trips take half the time now.`) },
 ] });
 const fmtClock = t => { const d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60); return `D${d + 1} ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; };
 const fmtTime = s => s > 86400 ? (s / 86400).toFixed(1) + ' d' : s > 3600 ? (s / 3600).toFixed(1) + ' h' : s > 60 ? Math.ceil(s / 60) + ' min' : Math.ceil(s) + ' s';
@@ -1979,8 +2018,10 @@ const Comms = {
     const T = this.tone(c), list = T[kind] || T.ack, line = list[(hashString(c.id + kind + Math.floor(g.world.time)) >>> 3) % list.length];
     let txt = line.replace(/\{(\w+)\}/g, (_, k) => vars[k] != null ? vars[k] : '');
     txt = (txt.charAt(0).toUpperCase() + txt.slice(1)).replace(/([.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
-    this.post(g, c.name.split(' ')[0], txt, 'crew');
+    this.post(g, this.handle(g, c), txt, 'crew');
   },
+  /** How someone signs on comms: first name, plus their ID when someone else shares it. */
+  handle(g, c) { const f = c.name.split(' ')[0]; return [...g.roster, ...(g.rescued || [])].some(k => k !== c && k.name.split(' ')[0] === f) && c.uid ? f + ' #' + c.uid : f; },
   post(g, from, text, kind) {
     g.comms.push({ t: Math.floor(g.world.time), from, text, kind }); if (g.comms.length > this.MAX_LOG) g.comms.shift();
     if (kind !== 'me' && $('#commsm').hidden) g.unread = (g.unread || 0) + 1;
@@ -1990,6 +2031,8 @@ const Comms = {
   /** Who is this for? First or last name (or the start of one), several names, or everyone. */
   who(g, t, pool = g.roster) {
     if (/\b(all|everyone|everybody|crew|team|y'?all)\b/.test(t)) return pool.filter(c => !c.employer);
+    const ids = (t.match(/#?\b[a-z0-9]{4}\b/g) || []).map(w => w.replace('#', '').toUpperCase()).filter(u => pool.some(c => c.uid === u));
+    if (ids.length) return pool.filter(c => ids.includes(c.uid));   // "#K7Q2, mine": an ID names exactly one person
     const words = t.split(/[^a-z']+/).filter(w => w.length >= 2 && !this.isWord(w));
     const groups = words.map(w => pool.filter(c => c.name.toLowerCase().split(' ').some(p => p === w || (w.length >= 3 && p.startsWith(w))))).filter(x => x.length);
     const out = new Set(); let amb = null;
@@ -2013,7 +2056,7 @@ const Comms = {
   decode(g, raw) {
     const t = this.norm(raw), pend = g.commsPending, verb = this.VERBS.find(v => v.re.test(t)), place = this.place(g, t);
     let crew = this.who(g, t, pend && pend.amb ? pend.amb : g.roster);   // answering "which Teo?": only those two count
-    if (crew.amb) { const first = crew.amb[0].name.split(' ')[0]; return { ask: 'who', amb: crew.amb, order: pend && pend.amb ? pend.order : { verb, place }, q: `Which ${first} — ${crew.amb.map(c => c.name.split(' ').slice(1).join(' ')).join(' or ')}` }; }
+    if (crew.amb) { const first = crew.amb[0].name.split(' ')[0]; return { ask: 'who', amb: crew.amb, order: pend && pend.amb ? pend.order : { verb, place }, q: `Which ${first} — ${crew.amb.map(c => c.name.split(' ').slice(1).join(' ') + (c.uid ? ' #' + c.uid : '')).join(' or ')}` }; }
     if (pend && (!verb || !crew.length)) {   // answering a question we asked
       if (!crew.length) crew = pend.crew;
       if (pend.need === 'who' && crew.length && pend.order && pend.order.verb) return { crew, verb: pend.order.verb, place: pend.order.place || place };
@@ -3531,15 +3574,16 @@ class HUD {
     card.innerHTML = `<h1>CREW · ${R.length}</h1>
       <p>Payroll $${hour}/h ($${hour * 24}/day) · ${g.paid ? 'paid' : '<b style="color:#ff6a5a">UNPAID — crew standing by</b>'} · research ${g.research.toFixed(1)} pts</p>
       ${R.map(c => { const Ro = ROLES[c.role] || { name: c.role, jobs: [] }, homes = g.crewHomes(c);
-        return `<div class="crow"><span>${esc(c.name)} <small>${Ro.name} · $${CrewSim.wage(c)}/h<br>${CrewSim.skillText(c)}</small></span>
+        return `<div class="crow"><span>${esc(c.name)} <small style="color:var(--blue)">#${esc(c.uid || '')}</small> <small>${Ro.name} · $${CrewSim.wage(c)}/h<br>${CrewSim.skillText(c)}</small></span>
         <select data-job="${esc(c.id)}">${Object.keys(JOBS).map(j => `<option value="${j}" ${c.job === j ? 'selected' : ''}>${JOBS[j].name}${j !== 'idle' && c.skills[j] == null ? ' (learn)' : j !== 'idle' ? ' · ' + c.skills[j] : ''}</option>`).join('')}</select>
         <select data-home="${esc(c.id)}" ${homes.length < 2 ? 'disabled' : ''}>${homes.map(([sid, n]) => `<option value="${esc(sid)}" ${c.home === sid ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
         <span class="st ${c.state || ''}" data-st="${esc(c.id)}">${esc(c.vessel ? 'captaining ' + (c.vesselName || '') : c.why || '…')}</span>${c.veteran ? this.veteranRow(c) : ''}</div>`; }).join('') || '<p>No crew yet. Hire at a colony spaceport (P).</p>'}
-      ${(g.rescued || []).length ? `<h2>RESCUED · ABOARD AS PASSENGERS</h2><div class="grid">${g.rescued.map(c => `<span>${esc(c.name)} <small>${ROLES[c.role].name} · $${CrewSim.wage(c)}/h · ${CrewSim.skillText(c)}</small></span><span><small>no fee</small></span><button data-rhire="${esc(c.id)}">HIRE</button>`).join('')}</div><p><small>Or drop them at any spaceport for $${CFG.RESCUE_REWARD} each.</small></p>` : ''}
+      ${(g.rescued || []).length ? `<h2>RESCUED · ABOARD AS PASSENGERS</h2><div class="grid">${g.rescued.map(c => `<span>${esc(CrewSim.label(c))} <small>${ROLES[c.role].name} · $${CrewSim.wage(c)}/h · ${CrewSim.skillText(c)}</small></span><span><small>no fee</small></span><button data-rhire="${esc(c.id)}">HIRE</button>`).join('')}</div><p><small>Or drop them at any spaceport for $${CFG.RESCUE_REWARD} each.</small></p>` : ''}
       <p><small>To move someone, bring your ship alongside both places (within ${CFG.BUILD_RANGE} km, matched speed).</small></p>
       <div class="btns"><button id="c-close" class="hot">CLOSE</button></div>`;
     card.querySelectorAll('[data-rhire]').forEach(b => b.onclick = () => { g.hireRescued(b.dataset.rhire); this.renderCrew(); });
     card.querySelectorAll('[data-poach]').forEach(b => b.onclick = () => { g.poach(b.dataset.poach); this.renderCrew(); });
+    card.querySelectorAll('[data-invest]').forEach(b => b.onclick = () => { const c = g.roster.find(k => k.id === b.dataset.invest); if (!c || g.credits < 1000) return; g.credits -= 1000; Ventures.earn(c, 1000, 'your investment'); c.ledger.invested = (c.ledger.invested || 0) + 1000; Comms.post(g, Comms.handle(g, c), `Thanks, partner — $1,000 into ${Ventures.company(c)}.`, 'crew'); this.renderCrew(); });
     card.querySelectorAll('[data-job]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.job); c.job = el.value; g.save(); });
     card.querySelectorAll('[data-home]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.home); c.home = el.value; g.save(); this.renderCrew(); });
     card.querySelectorAll('[data-ves]').forEach(el => el.onchange = () => { const c = R.find(k => k.id === el.dataset.ves); g.setCaptain(c, el.value); if (c.vessel) this.toast(`${c.name} takes command of ${c.vesselName}`); this.renderCrew(); });
@@ -3556,7 +3600,8 @@ class HUD {
     const prog = G.ledger ? `${G.ledger === 'sold' ? '$' + (led.sold || 0) : (led[G.ledger] || 0).toFixed(G.ledger === 'days' ? 1 : 0)} ${G.ledger === 'sold' ? 'traded' : G.unit}` : '';
     const staff = Ventures.staffOf(g, c);
     return `<span class="st" style="color:var(--gold)">◆ VETERAN · ${esc(G.name || '')}${prog ? ' · ' + esc(prog) : ''}<br><small>${esc(Ventures.line(c))}</small></span>
-      ${staff.length ? `<div class="staff"><small>STAFF · paid by ${esc(Ventures.company(c))}</small>${staff.map(k => `<span><small>${esc(k.name)} · ${esc((ROLES[k.role] || { name: k.role }).name)} · ${esc(k.homeName || '')} · ${esc(k.why || JOBS[k.job].verb)} · ${CrewSim.skillText(k)}</small> <button data-poach="${esc(k.id)}" ${g.credits < CrewSim.wage(k) * 24 ? 'disabled' : ''}>POACH $${CrewSim.wage(k) * 24}</button></span>`).join('')}</div>` : ''}
+      ${VENTURES[c.goal] ? `<span class="staff"><span><small>TREASURY $${Math.floor(Ventures.fund(c)).toLocaleString()} · earned $${Math.floor((c.venture || {}).earned || 0).toLocaleString()} · spent $${Math.floor((c.venture || {}).spent || 0).toLocaleString()} · dividends to you $${Math.floor(led.dividends || 0).toLocaleString()}${(c.venture || {}).broke ? ' · BROKE' : ''}</small><button data-invest="${esc(c.id)}" ${g.credits < 1000 ? 'disabled' : ''}>INVEST $1,000</button></span></span>` : ''}
+      ${staff.length ? `<div class="staff"><small>STAFF · paid by ${esc(Ventures.company(c))}</small>${staff.map(k => `<span><small>${esc(CrewSim.label(k))} · ${esc((ROLES[k.role] || { name: k.role }).name)} · ${esc(k.homeName || '')} · ${esc(k.why || JOBS[k.job].verb)} · ${CrewSim.skillText(k)}</small> <button data-poach="${esc(k.id)}" ${g.credits < CrewSim.wage(k) * 24 ? 'disabled' : ''}>POACH $${CrewSim.wage(k) * 24}</button></span>`).join('')}</div>` : ''}
       <span><small>Captain of</small> <select data-ves="${esc(c.id)}"><option value="">— no vessel —</option>${vessels.map(v => `<option value="${esc(v.sid)}" ${v.sid === c.vessel ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></span>
       <select data-beh="${esc(c.id)}">${Object.values(BEHAVIORS).map(b => `<option value="${b.key}" ${b.key === c.behavior ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
       <select data-base="${esc(c.id)}"><option value="">base: none</option>${bases.map(b => `<option value="${esc(b.sid)}" ${b.sid === c.base ? 'selected' : ''}>base: ${esc(b.name)}</option>`).join('')}</select>
@@ -3768,7 +3813,7 @@ class Game {
     if (!ok) return this.hud.toast('Target a wreck with a distress beacon (SOS) to rescue survivors');
     if (ok === 'far') return this.hud.toast(`Get within ${CFG.RESCUE_RANGE * 1000} m and match its speed (under ${CFG.RESCUE_RELV * 1000} m/s)`);
     const ppl = Wrecks.people(this, t); t.survivors = 0;
-    for (const c of ppl) { Object.assign(c, { home: 'ship', state: 'idle', why: 'rescued — hire me or drop me at a spaceport' }); this.rescued.push(c); Comms.post(this, c.name.split(' ')[0], Wrecks.THANKS[hashString(c.id) % Wrecks.THANKS.length], 'crew'); }
+    for (const c of ppl) { Object.assign(c, { home: 'ship', state: 'idle', why: 'rescued — hire me or drop me at a spaceport' }); CrewSim.stamp(this, c, t.sid, this.world.time); this.rescued.push(c); Comms.post(this, Comms.handle(this, c), Wrecks.THANKS[hashString(c.id) % Wrecks.THANKS.length], 'crew'); }
     Comms.post(this, 'Ship', `${ppl.length} survivor${ppl.length > 1 ? 's' : ''} aboard. Hire them in CREW (H) with no signing fee, or drop them at any spaceport for $${CFG.RESCUE_REWARD} each.`, 'sys');
     this.hud.toast(`Rescued ${ppl.length} survivor${ppl.length > 1 ? 's' : ''}! Open CREW (H) to hire them`); this.save();
   }
@@ -3777,15 +3822,15 @@ class Game {
     const k = this.roster.find(c => c.id === id && c.employer); if (!k) return;
     const fee = CrewSim.wage(k) * 24; if (this.credits < fee) return this.hud.toast('Not enough credits');
     const boss = this.roster.find(c => c.id === k.employer); this.credits -= fee; delete k.employer;
-    if (boss) Comms.post(this, boss.name.split(' ')[0], `Ha — fine, ${k.name.split(' ')[0]}'s yours. I'll hire someone else tomorrow.`, 'crew');
-    Comms.post(this, k.name.split(' ')[0], `Working for you now, captain. I'll stay on ${k.homeName || 'station'} unless you move me.`, 'crew');
+    if (boss) Comms.post(this, Comms.handle(this, boss), `Ha — fine, ${k.name.split(' ')[0]}'s yours. I'll hire someone else tomorrow.`, 'crew');
+    Comms.post(this, Comms.handle(this, k), `Working for you now, captain. I'll stay on ${k.homeName || 'station'} unless you move me.`, 'crew');
     this.hud.toast(`${k.name} joins your crew −$${fee}`); this.save();
   }
   /** A rescued passenger signs on: no fee, standard wage. */
   hireRescued(id) {
     const i = this.rescued.findIndex(c => c.id === id); if (i < 0) return;
     const c = this.rescued.splice(i, 1)[0]; delete c.rescued; Object.assign(c, { home: 'ship', homeName: this.ship.name, sys: this.world.system.key, state: '', why: '' }); this.roster.push(c);
-    Comms.post(this, c.name.split(' ')[0], 'Glad to be part of the crew. Point me at the work.', 'crew');
+    Comms.post(this, Comms.handle(this, c), 'Glad to be part of the crew. Point me at the work.', 'crew');
     this.hud.toast(`${c.name} (${ROLES[c.role].name}) joins your crew — no fee`); this.save();
   }
   /** Drop a rescued passenger at the spaceport you're docked at: the colony pays a reward. */
@@ -3793,7 +3838,7 @@ class Game {
     const col = this.dockColony(); if (!col) return;
     const i = this.rescued.findIndex(c => c.id === id); if (i < 0) return;
     const c = this.rescued.splice(i, 1)[0]; this.credits += CFG.RESCUE_REWARD;
-    Comms.post(this, c.name.split(' ')[0], `This is my stop. Thank you, Captain — I won't forget it.`, 'crew');
+    Comms.post(this, Comms.handle(this, c), `This is my stop. Thank you, Captain — I won't forget it.`, 'crew');
     this.hud.toast(`${c.name} disembarks at ${col.name} · reward +$${CFG.RESCUE_REWARD}`); this.hud.renderDock(); this.save();
   }
   /** Hire a candidate at the spaceport: a signing fee of one day's wages; they move aboard your ship. */
@@ -3801,7 +3846,7 @@ class Game {
     const col = this.dockColony(); if (!col) return;
     const c = CrewSim.candidates(this, col).find(k => k.id === id); if (!c) return;
     const fee = CrewSim.wage(c) * 24; if (this.credits < fee) return this.hud.toast('Not enough credits to hire');
-    this.credits -= fee; Object.assign(c, { home: 'ship', homeName: this.ship.name, sys: this.world.system.key }); this.roster.push(c);
+    this.credits -= fee; Object.assign(c, { home: 'ship', homeName: this.ship.name, sys: this.world.system.key }); CrewSim.stamp(this, c, col.path, this.world.time); this.roster.push(c);
     const berths = this.ship.list.reduce((t, m) => t + (m.stats.berths || 0), 0), aboard = this.roster.filter(k => k.home === 'ship').length;
     this.hud.toast(`${c.name} (${ROLES[c.role].name}) joins your crew` + (aboard > berths ? ' — build a Crew Bunk or they will stand by' : ''));
     this.hud.renderDock(); this.save();
@@ -4010,7 +4055,7 @@ class Game {
     const s = this.ship, w = this.world;
     if (this.atPad()) this.design = s.serialize();
     this.db.capture(w, s);
-    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
+    this.db.player = { sys: w.system.key, ...GalaxyDB.relState(s, w), credits: Math.floor(this.credits), seedText: this.seedText, mods: s.serialize(), design: this.design, research: this.research, w: s.workT == null ? null : +s.workT.toFixed(1), crew: JSON.stringify(this.roster.map(c => ({ id: c.id, name: c.name, role: c.role, skills: c.skills, xp: Object.fromEntries(Object.entries(c.xp || {}).map(([k, v]) => [k, +v.toFixed(3)])), job: c.job, home: c.home, homeName: c.homeName, sys: c.sys, veteran: c.veteran || undefined, goal: c.goal, behavior: c.behavior, base: c.base, vessel: c.vessel, vesselName: c.vesselName, ledger: c.ledger, fs: c.fs, venture: c.venture, employer: c.employer, uid: c.uid }))), comms: JSON.stringify(this.comms.slice(-Comms.MAX_LOG)), rescued: JSON.stringify((this.rescued || []).map(c => ({ id: c.id, uid: c.uid, name: c.name, role: c.role, skills: c.skills, xp: c.xp, job: c.job }))) };
     const xml = this.db.toXML();
     try { localStorage.setItem(CFG.SAVE_KEY, xml); } catch (_) {}
     return xml;
@@ -4020,7 +4065,7 @@ class Game {
 /* ===== BOOT ========================================================= */
 function boot(hot) {
   const game = new Game();
-  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture };
+  window.__game = game; window.__api = { Coord, Orbit, Galaxy, GalaxyDB, Assembly, CFG, MODS, Light, Art, CrewSim, ROLES, JOBS, defRole, defJob, Fleet, GOALS, BEHAVIORS, defGoal, defBehavior, defAction, ACTIONS, Comms, Aboard, Wrecks, Ventures, VENTURES, defVenture };
   let saved = null;
   try { const xml = hot && hot.xml || localStorage.getItem(CFG.SAVE_KEY); if (xml) saved = GalaxyDB.fromXML(xml); } catch (_) { saved = null; }
   const seedEl = $('#seed'), rand = () => seedEl.value = makeName(new RNG(Date.now() ^ (Math.random() * 1e9)), 3).toUpperCase();
